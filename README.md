@@ -31,8 +31,8 @@ pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 ### 2. 配置环境变量
 ```bash
-copy .env.example .env
-# 编辑 .env，填入 LLM_API_KEY
+.env
+# 编辑 .env
 ```
 
 ### 3. 启动服务
