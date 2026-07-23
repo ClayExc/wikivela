@@ -5,6 +5,10 @@
 import sys
 import os
 
+# ========== 国内镜像配置（必须在导入其他模块前设置） ==========
+os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
+os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+
 # 添加backend目录到Python路径
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'backend'))
 
