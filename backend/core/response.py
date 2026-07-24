@@ -1,48 +1,40 @@
 """
-统一响应格式封装
+统一响应封装
 """
-from typing import Any, Optional
-from fastapi.responses import JSONResponse
-from fastapi import Request
 import uuid
+from fastapi.responses import JSONResponse
+from loguru import logger
 
-from core.exceptions import AppException
+def generate_trace_id() -> str:
+    return uuid.uuid4().hex[:8]
 
-
-def success_response(data: Any = None, message: str = "success") -> dict:
-    """成功响应"""
-    return {
-        "code": 0,
-        "message": message,
-        "data": data
-    }
-
-
-def error_response(code: int, message: str, data: Any = None) -> dict:
-    """错误响应"""
+def success_response(data=None, message: str = "success", code: int = 0):
     return {
         "code": code,
         "message": message,
-        "data": data
+        "data": data,
+        "trace_id": generate_trace_id()
     }
 
+def error_response(code: int, message: str, trace_id: str = None):
+    return {
+        "code": code,
+        "message": message,
+        "data": None,
+        "trace_id": trace_id or generate_trace_id()
+    }
 
-async def global_exception_handler(request: Request, exc: Exception):
-    """全局异常处理器"""
-    if isinstance(exc, AppException):
-        # 业务异常
+async def global_exception_handler(request, exc):
+    trace_id = getattr(request.state, "trace_id", generate_trace_id())
+    if hasattr(exc, "code") and hasattr(exc, "message"):
+        logger.error(f"[{trace_id}] 业务异常: code={exc.code}, message={exc.message}")
         return JSONResponse(
             status_code=200,
-            content=error_response(exc.code, exc.message, exc.data)
+            content=error_response(exc.code, exc.message, trace_id)
         )
     else:
-        # 系统异常，不暴露详细信息
+        logger.error(f"[{trace_id}] 系统异常: {str(exc)}")
         return JSONResponse(
             status_code=500,
-            content=error_response(50000, "服务器内部错误")
+            content=error_response(50000, f"服务器内部错误: {str(exc)}", trace_id)
         )
-
-
-def generate_trace_id() -> str:
-    """生成请求追踪ID"""
-    return str(uuid.uuid4())[:8]
