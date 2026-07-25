@@ -39,10 +39,17 @@ class Settings(BaseSettings):
     embedding_model: str = "BAAI/bge-m3"
     embedding_device: str = "cpu"
     embedding_dim: int = 1024
+    embedding_local_files_only: bool = False
+
+    # Hugging Face 模型仓库与缓存。默认使用官方站点，避免第三方镜像
+    # 元数据不兼容导致模型明明存在、客户端却判断为无法下载。
+    hf_endpoint: str = "https://huggingface.co"
+    hf_home: str = "./data/models/huggingface"
 
     # Reranker 默认关闭，避免首次问答时无提示地加载一个大型交叉编码模型。
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
     reranker_device: str = "cpu"
+    reranker_local_files_only: bool = False
     reranker_enabled: bool = False
     reranker_batch_size: int = Field(default=16, ge=1)
 
@@ -54,6 +61,10 @@ class Settings(BaseSettings):
     # 检索与分块配置
     retrieve_top_k: int = Field(default=20, ge=1)
     rerank_top_k: int = Field(default=5, ge=1)
+    rerank_candidate_k: int = Field(default=20, ge=1)
+    rrf_k: int = Field(default=60, ge=1)
+    dense_rrf_weight: float = Field(default=1.0, gt=0)
+    sparse_rrf_weight: float = Field(default=1.0, gt=0)
     chunk_size: int = Field(default=512, ge=50)
     chunk_overlap: int = Field(default=50, ge=0)
 
@@ -61,12 +72,21 @@ class Settings(BaseSettings):
     upload_dir: str = "./data/uploads"
     max_file_size: int = Field(default=50 * 1024 * 1024, ge=1)
     upload_buffer_size: int = Field(default=1024 * 1024, ge=4096)
-    allowed_extensions: Set[str] = {"pdf", "md", "txt"}
+    allowed_extensions: Set[str] = {
+        "pdf",
+        "md",
+        "txt",
+        "docx",
+        "pptx",
+        "xlsx",
+    }
+    excel_rows_per_chunk: int = Field(default=40, ge=1, le=500)
 
     # 会话与缓存配置
     max_history_turns: int = Field(default=10, ge=1)
-    cache_enabled: bool = False
+    cache_enabled: bool = True
     cache_ttl: int = Field(default=3600, ge=1)
+    cache_max_entries: int = Field(default=256, ge=1)
 
     @property
     def cors_origin_list(self) -> list[str]:
@@ -84,6 +104,7 @@ class Settings(BaseSettings):
         Path(self.upload_dir).mkdir(parents=True, exist_ok=True)
         Path(self.chroma_persist_dir).mkdir(parents=True, exist_ok=True)
         Path(self.sqlite_db_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(self.hf_home).mkdir(parents=True, exist_ok=True)
 
 
 settings = Settings()

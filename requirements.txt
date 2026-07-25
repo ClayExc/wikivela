@@ -1,4 +1,4 @@
-# Phase 1 运行时依赖
+# Phase 2 运行时依赖
 # 版本统一到 LangChain 1.x 同一兼容代；不要混用 0.3.x partner packages。
 
 # Web
@@ -21,8 +21,11 @@ langchain-text-splitters==1.1.2
 chromadb==1.5.9
 sentence-transformers==5.2.0
 
-# 当前已实现的文档解析
+# 当前已实现的文档解析（PDF、Word、PowerPoint、Excel）
 pypdf==5.2.0
+python-docx==1.1.2
+python-pptx==1.0.2
+openpyxl==3.1.5
 
 # 检索与日志
 numpy==1.26.4

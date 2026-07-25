@@ -19,6 +19,7 @@ from core.exceptions import (
     FileFormatError,
     FileTooLargeError,
 )
+from core.metrics import runtime_metrics
 from document_processor.processor import DocumentProcessor
 from models.document import DocumentMeta
 from retriever.hybrid_retriever import HybridRetriever
@@ -99,6 +100,7 @@ class DocumentService:
         chunks: List[Document],
         doc_id: str,
         filename: str,
+        file_type: str,
     ) -> list[str]:
         """写入跨 SQLite/Chroma 共享的稳定 ID 和检索元数据。"""
 
@@ -112,6 +114,7 @@ class DocumentService:
                     "chunk_id": chunk_id,
                     "chunk_index": index,
                     "source": filename,
+                    "file_type": file_type,
                 }
             )
         return vector_ids
@@ -165,7 +168,12 @@ class DocumentService:
             metadata_created = True
 
             chunks = self.processor.process_file(str(save_path), safe_filename)
-            vector_ids = self._annotate_chunks(chunks, doc_id, safe_filename)
+            vector_ids = self._annotate_chunks(
+                chunks,
+                doc_id,
+                safe_filename,
+                file_ext,
+            )
             self.vector_store.add_documents(chunks, ids=vector_ids)
             self.metadata_store.mark_document_ready(doc_id, chunks, vector_ids)
 
@@ -184,6 +192,7 @@ class DocumentService:
                 doc_id,
                 len(chunks),
             )
+            runtime_metrics.document_uploaded()
             return stored.meta
         except Exception as exc:
             # 如果 Chroma 写入成功而 SQLite 更新失败，显式向量 ID 使补偿删除可行。
@@ -232,3 +241,4 @@ class DocumentService:
             # 文件是原始归档，不影响已经完成的知识库删除语义。
             logger.exception("原始文件删除失败，需人工清理: {}", stored.save_path)
         logger.info(f"文档已删除: {doc_id}")
+        runtime_metrics.document_deleted()

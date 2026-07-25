@@ -17,6 +17,7 @@ from core.deps import (
 )
 from core.exceptions import AppException
 from core.logger import setup_logger
+from core.metrics import runtime_metrics
 from core.response import (
     app_exception_handler,
     generate_trace_id,
@@ -54,7 +55,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title="个人知识库智能问答系统",
     description="基于 LangChain + ChromaDB + SQLite 的 RAG 问答系统",
-    version="0.2.0",
+    version="0.4.0",
     lifespan=lifespan,
 )
 
@@ -73,11 +74,14 @@ async def log_requests(request: Request, call_next):
     request.state.trace_id = trace_id
     token = set_trace_id(trace_id)
     start_time = time.time()
+    status_code = 500
+    runtime_metrics.request_started()
 
     with logger.contextualize(trace_id=trace_id):
         logger.info("请求开始: {} {}", request.method, request.url.path)
         try:
             response = await call_next(request)
+            status_code = response.status_code
             process_time = (time.time() - start_time) * 1000
             logger.info(
                 "请求完成: status={}, elapsed_ms={:.2f}",
@@ -92,6 +96,10 @@ async def log_requests(request: Request, call_next):
             logger.exception("请求异常: elapsed_ms={:.2f}", process_time)
             raise
         finally:
+            runtime_metrics.request_finished(
+                status_code,
+                (time.time() - start_time) * 1000,
+            )
             reset_trace_id(token)
 
 

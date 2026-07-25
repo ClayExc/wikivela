@@ -5,14 +5,19 @@ from datetime import datetime, timezone
 from langchain_core.documents import Document
 
 from models.document import DocumentMeta
+from models.retrieval import RetrievalFilter
 from storage.metadata_store import MetadataStore
 
 
-def _meta(doc_id: str = "doc-1", md5: str = "abc") -> DocumentMeta:
+def _meta(
+    doc_id: str = "doc-1",
+    md5: str = "abc",
+    file_type: str = "txt",
+) -> DocumentMeta:
     return DocumentMeta(
         doc_id=doc_id,
         filename="guide.txt",
-        file_type="txt",
+        file_type=file_type,
         file_size=12,
         upload_time=datetime.now(timezone.utc),
         md5=md5,
@@ -98,3 +103,117 @@ def test_chat_history_is_persistent_and_limited(tmp_path):
 
     assert restarted_store.delete_session("session-1") is True
     assert restarted_store.session_exists("session-1") is False
+
+
+def test_session_list_uses_first_question_title_and_supports_rename(tmp_path):
+    store = MetadataStore(str(tmp_path / "metadata.db"))
+    store.initialize()
+    store.append_exchange(
+        "session-1",
+        "这是第一条问题，用于生成会话标题",
+        "第一条回答",
+    )
+    store.append_exchange("session-1", "追问", "追问回答")
+    store.append_exchange("session-2", "另一个问题", "另一个回答")
+
+    total, sessions = store.list_sessions(page=1, page_size=10)
+
+    assert total == 2
+    first = next(item for item in sessions if item.session_id == "session-1")
+    assert first.title == "这是第一条问题，用于生成会话标题"
+    assert first.message_count == 4
+    assert first.last_message == "追问回答"
+
+    assert store.rename_session("session-1", "手动标题") is True
+    _, renamed_sessions = store.list_sessions(page=1, page_size=10)
+    renamed = next(
+        item for item in renamed_sessions if item.session_id == "session-1"
+    )
+    assert renamed.title == "手动标题"
+
+
+def test_resolve_document_ids_uses_and_between_filter_groups(tmp_path):
+    store = MetadataStore(str(tmp_path / "metadata.db"))
+    store.initialize()
+
+    assert store.create_document(
+        _meta("pdf-1", "pdf-md5", "pdf"),
+        str(tmp_path / "one.pdf"),
+    )
+    assert store.create_document(
+        _meta("txt-1", "txt-md5", "txt"),
+        str(tmp_path / "one.txt"),
+    )
+    assert store.create_document(
+        _meta("processing", "processing-md5", "pdf"),
+        str(tmp_path / "processing.pdf"),
+    )
+
+    for doc_id in ("pdf-1", "txt-1"):
+        chunk = Document(
+            page_content=doc_id,
+            metadata={
+                "doc_id": doc_id,
+                "chunk_id": f"{doc_id}-chunk",
+                "chunk_index": 0,
+            },
+        )
+        store.mark_document_ready(
+            doc_id,
+            [chunk],
+            [f"{doc_id}-chunk"],
+        )
+
+    assert set(store.resolve_document_ids(file_types=["pdf", "txt"])) == {
+        "pdf-1",
+        "txt-1",
+    }
+    assert store.resolve_document_ids(
+        doc_ids=["pdf-1", "txt-1"],
+        file_types=["pdf"],
+    ) == ["pdf-1"]
+    assert "processing" not in store.resolve_document_ids(file_types=["pdf"])
+
+    degraded = store.resolve_retrieval_filter(
+        RetrievalFilter(
+            doc_ids=["missing-doc"],
+            file_types=["pdf"],
+        )
+    )
+    assert degraded.allowed_doc_ids == ["pdf-1"]
+    assert degraded.ignored_doc_ids == ["missing-doc"]
+    assert degraded.effective is not None
+    assert degraded.effective.doc_ids == []
+    assert degraded.effective.file_types == ["pdf"]
+
+    mixed = store.resolve_retrieval_filter(
+        RetrievalFilter(
+            doc_ids=["pdf-1", "missing-doc", "txt-1"],
+            file_types=["pdf"],
+        )
+    )
+    assert mixed.allowed_doc_ids == ["pdf-1"]
+    assert mixed.ignored_doc_ids == ["missing-doc"]
+    assert mixed.effective is not None
+    assert mixed.effective.doc_ids == ["pdf-1", "txt-1"]
+
+    invalid_only = store.resolve_retrieval_filter(
+        RetrievalFilter(doc_ids=["missing-doc"])
+    )
+    assert invalid_only.allowed_doc_ids == []
+    assert invalid_only.ignored_doc_ids == ["missing-doc"]
+
+    empty_intersection = store.resolve_retrieval_filter(
+        RetrievalFilter(doc_ids=["txt-1"], file_types=["pdf"])
+    )
+    assert empty_intersection.allowed_doc_ids == []
+    assert empty_intersection.ignored_doc_ids == []
+
+    missing_type = store.resolve_retrieval_filter(
+        RetrievalFilter(file_types=["md"])
+    )
+    assert missing_type.allowed_doc_ids == []
+
+    unfiltered = store.resolve_retrieval_filter(None)
+    assert unfiltered.allowed_doc_ids is None
+    assert unfiltered.effective is None

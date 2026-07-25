@@ -1,15 +1,15 @@
 """BGE CrossEncoder 精排模块。"""
 
-import os
-from typing import List, Optional
+from typing import TYPE_CHECKING, List, Optional
 
 from langchain_core.documents import Document
-from sentence_transformers import CrossEncoder
+
+if TYPE_CHECKING:
+    from sentence_transformers import CrossEncoder
 
 from core.config import settings
-
-# 尊重部署环境中的显式配置。
-os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
+from core.exceptions import ModelLoadError
+from core.llm import configure_huggingface_environment
 
 
 class BGEReranker:
@@ -22,17 +22,28 @@ class BGEReranker:
     ):
         self.model_name = model_name or settings.reranker_model
         self.device = device or settings.reranker_device
-        self.model: Optional[CrossEncoder] = None
+        self.model: Optional["CrossEncoder"] = None
         self._load_model()
 
     def _load_model(self) -> None:
         """仅在明确启用精排后加载模型。"""
 
-        self.model = CrossEncoder(
-            self.model_name,
-            device=self.device,
-            max_length=512,
-        )
+        configure_huggingface_environment()
+        try:
+            from sentence_transformers import CrossEncoder
+
+            self.model = CrossEncoder(
+                self.model_name,
+                device=self.device,
+                max_length=512,
+                local_files_only=settings.reranker_local_files_only,
+            )
+        except Exception as exc:
+            raise ModelLoadError(
+                f"重排序模型加载失败：{self.model_name}。"
+                f"请检查 {settings.hf_endpoint} 的网络访问，"
+                "或将 RERANKER_MODEL 配置为已下载的本地模型目录。"
+            ) from exc
 
     def rerank(
         self,
@@ -46,12 +57,7 @@ class BGEReranker:
             return []
 
         top_k = top_k or settings.rerank_top_k
-        pairs = [(query, doc.page_content) for doc in documents]
-        scores = self.model.predict(  # type: ignore[union-attr]
-            pairs,
-            batch_size=settings.reranker_batch_size,
-            show_progress_bar=False,
-        )
+        scores = self.score_documents(query, documents)
         scored_docs = list(zip(documents, scores))
         scored_docs.sort(key=lambda x: x[1], reverse=True)
 
@@ -60,3 +66,21 @@ class BGEReranker:
             document.metadata["rerank_score"] = float(score)
             result.append(document)
         return result
+
+    def score_documents(
+        self,
+        query: str,
+        documents: List[Document],
+    ) -> List[float]:
+        """批量计算相关性分数，不改变候选顺序和文档元数据。"""
+
+        if not documents:
+            return []
+
+        pairs = [(query, doc.page_content) for doc in documents]
+        scores = self.model.predict(  # type: ignore[union-attr]
+            pairs,
+            batch_size=settings.reranker_batch_size,
+            show_progress_bar=False,
+        )
+        return [float(score) for score in scores]

@@ -18,8 +18,9 @@ from typing import Iterator, Optional, Sequence
 from langchain_core.documents import Document
 
 from core.exceptions import PersistenceError
-from models.chat import ChatMessage
+from models.chat import ChatMessage, SessionSummary
 from models.document import DocumentMeta, KnowledgeBaseStats
+from models.retrieval import ResolvedRetrievalFilter, RetrievalFilter
 
 
 @dataclass(frozen=True)
@@ -33,7 +34,7 @@ class StoredDocument:
 class MetadataStore:
     """负责知识库元数据和会话历史的 SQLite 仓储。"""
 
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
 
     def __init__(self, db_path: str):
         self.db_path = Path(db_path)
@@ -102,7 +103,8 @@ class MetadataStore:
                     CREATE TABLE IF NOT EXISTS sessions (
                         session_id TEXT PRIMARY KEY,
                         created_at TEXT NOT NULL,
-                        updated_at TEXT NOT NULL
+                        updated_at TEXT NOT NULL,
+                        title TEXT
                     );
 
                     CREATE TABLE IF NOT EXISTS messages (
@@ -119,6 +121,18 @@ class MetadataStore:
                         ON messages(session_id, id);
                     """
                 )
+                # 旧数据库原地增加标题列，不重建 sessions/messages，也不影响历史
+                # 会话外键。重复启动时通过 table_info 保持迁移幂等。
+                session_columns = {
+                    str(row["name"])
+                    for row in connection.execute(
+                        "PRAGMA table_info(sessions)"
+                    ).fetchall()
+                }
+                if "title" not in session_columns:
+                    connection.execute(
+                        "ALTER TABLE sessions ADD COLUMN title TEXT"
+                    )
                 connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
         except sqlite3.DatabaseError as exc:
             raise PersistenceError(f"初始化 SQLite 失败: {exc}") from exc
@@ -282,6 +296,118 @@ class MetadataStore:
         except sqlite3.DatabaseError as exc:
             raise PersistenceError(f"查询文档列表失败: {exc}") from exc
 
+    def resolve_document_ids(
+        self,
+        doc_ids: Optional[Sequence[str]] = None,
+        file_types: Optional[Sequence[str]] = None,
+    ) -> list[str]:
+        """把文档/类型过滤条件解析为 ready 文档的 ID 白名单。
+
+        同一字段使用 SQL ``IN``（OR 语义），不同字段通过 ``AND`` 组合。
+        使用 documents 表解析文件类型后，旧 Chroma 向量无需补写 file_type。
+        """
+
+        clauses = ["status = 'ready'"]
+        parameters: list[str] = []
+
+        normalized_doc_ids = list(dict.fromkeys(doc_ids or []))
+        if normalized_doc_ids:
+            placeholders = ",".join("?" for _ in normalized_doc_ids)
+            clauses.append(f"doc_id IN ({placeholders})")
+            parameters.extend(normalized_doc_ids)
+
+        normalized_file_types = list(dict.fromkeys(file_types or []))
+        if normalized_file_types:
+            placeholders = ",".join("?" for _ in normalized_file_types)
+            clauses.append(f"file_type IN ({placeholders})")
+            parameters.extend(normalized_file_types)
+
+        query = (
+            "SELECT doc_id FROM documents "
+            f"WHERE {' AND '.join(clauses)} "
+            "ORDER BY upload_time DESC, doc_id"
+        )
+        try:
+            with self._connection() as connection:
+                rows = connection.execute(query, parameters).fetchall()
+            return [str(row["doc_id"]) for row in rows]
+        except sqlite3.DatabaseError as exc:
+            raise PersistenceError(f"解析文档过滤条件失败: {exc}") from exc
+
+    def resolve_retrieval_filter(
+        self,
+        retrieval_filter: Optional[RetrievalFilter],
+    ) -> ResolvedRetrievalFilter:
+        """解析 ready 文档范围，并保留无效 ID 与有效条件的区别。
+
+        旧的 ``resolve_document_ids`` 仍供离线评估等调用方使用。在线问答需要知道
+        哪些 ID 被忽略，才能在保留有效文件类型的同时避免误搜整个知识库。
+        """
+
+        if retrieval_filter is None or retrieval_filter.is_empty:
+            return ResolvedRetrievalFilter(
+                requested=retrieval_filter,
+                effective=None,
+                allowed_doc_ids=None,
+            )
+
+        try:
+            with self._connection() as connection:
+                rows = connection.execute(
+                    """
+                    SELECT doc_id, file_type
+                    FROM documents
+                    WHERE status = 'ready'
+                    ORDER BY upload_time DESC, doc_id
+                    """
+                ).fetchall()
+        except sqlite3.DatabaseError as exc:
+            raise PersistenceError(f"解析检索过滤条件失败: {exc}") from exc
+
+        ready_types = {
+            str(row["doc_id"]): str(row["file_type"]).lower()
+            for row in rows
+        }
+        valid_doc_ids = [
+            doc_id
+            for doc_id in retrieval_filter.doc_ids
+            if doc_id in ready_types
+        ]
+        ignored_doc_ids = [
+            doc_id
+            for doc_id in retrieval_filter.doc_ids
+            if doc_id not in ready_types
+        ]
+
+        # 只允许丢弃“不存在”的 ID。只要还有显式有效 ID，文件类型就必须继续
+        # 与它们做 AND，交集为空时由 Service 明确报错。
+        if valid_doc_ids:
+            candidate_doc_ids = valid_doc_ids
+        elif retrieval_filter.file_types:
+            # 所有 ID 都失效时，只允许退回到用户仍明确选择的文件类型。
+            candidate_doc_ids = list(ready_types)
+        else:
+            # 仅有无效 ID 时保留显式空范围，由 Service 返回参数错误。
+            candidate_doc_ids = []
+        if retrieval_filter.file_types:
+            allowed_types = set(retrieval_filter.file_types)
+            candidate_doc_ids = [
+                doc_id
+                for doc_id in candidate_doc_ids
+                if ready_types[doc_id] in allowed_types
+            ]
+
+        effective = RetrievalFilter(
+            doc_ids=valid_doc_ids,
+            file_types=retrieval_filter.file_types,
+        )
+        return ResolvedRetrievalFilter(
+            requested=retrieval_filter,
+            effective=effective,
+            allowed_doc_ids=candidate_doc_ids,
+            ignored_doc_ids=ignored_doc_ids,
+        )
+
     def list_chunks(self, doc_id: Optional[str] = None) -> list[Document]:
         """读取分块并还原为 LangChain Document，用于重建 BM25。"""
 
@@ -363,16 +489,22 @@ class MetadataStore:
         """原子写入一轮用户问题和助手回答。"""
 
         now = datetime.now(timezone.utc).isoformat()
+        auto_title = " ".join(user_content.split())
+        if len(auto_title) > 40:
+            auto_title = f"{auto_title[:40]}…"
+        auto_title = auto_title or "新对话"
         try:
             with self._connection() as connection:
                 connection.execute(
                     """
-                    INSERT INTO sessions(session_id, created_at, updated_at)
-                    VALUES (?, ?, ?)
+                    INSERT INTO sessions(
+                        session_id, created_at, updated_at, title
+                    )
+                    VALUES (?, ?, ?, ?)
                     ON CONFLICT(session_id)
                     DO UPDATE SET updated_at = excluded.updated_at
                     """,
-                    (session_id, now, now),
+                    (session_id, now, now, auto_title),
                 )
                 connection.executemany(
                     """
@@ -386,6 +518,93 @@ class MetadataStore:
                 )
         except sqlite3.DatabaseError as exc:
             raise PersistenceError(f"保存会话历史失败: {exc}") from exc
+
+    def list_sessions(
+        self,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[int, list[SessionSummary]]:
+        """按更新时间倒序返回分页会话摘要。"""
+
+        offset = (page - 1) * page_size
+        try:
+            with self._connection() as connection:
+                total = int(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM sessions"
+                    ).fetchone()[0]
+                )
+                rows = connection.execute(
+                    """
+                    SELECT
+                        s.session_id,
+                        COALESCE(
+                            NULLIF(s.title, ''),
+                            (
+                                SELECT substr(m0.content, 1, 40)
+                                FROM messages m0
+                                WHERE m0.session_id = s.session_id
+                                  AND m0.role = 'user'
+                                ORDER BY m0.id
+                                LIMIT 1
+                            ),
+                            '新对话'
+                        ) AS title,
+                        s.created_at,
+                        s.updated_at,
+                        COUNT(m.id) AS message_count,
+                        (
+                            SELECT m1.content
+                            FROM messages m1
+                            WHERE m1.session_id = s.session_id
+                            ORDER BY m1.id DESC
+                            LIMIT 1
+                        ) AS last_message
+                    FROM sessions s
+                    LEFT JOIN messages m ON m.session_id = s.session_id
+                    GROUP BY s.session_id
+                    ORDER BY s.updated_at DESC, s.session_id
+                    LIMIT ? OFFSET ?
+                    """,
+                    (page_size, offset),
+                ).fetchall()
+        except sqlite3.DatabaseError as exc:
+            raise PersistenceError(f"查询会话列表失败: {exc}") from exc
+
+        sessions = [
+            SessionSummary(
+                session_id=str(row["session_id"]),
+                title=str(row["title"]),
+                created_at=datetime.fromisoformat(row["created_at"]),
+                updated_at=datetime.fromisoformat(row["updated_at"]),
+                message_count=int(row["message_count"]),
+                last_message=(
+                    str(row["last_message"])
+                    if row["last_message"] is not None
+                    else None
+                ),
+            )
+            for row in rows
+        ]
+        return total, sessions
+
+    def rename_session(self, session_id: str, title: str) -> bool:
+        """修改会话标题并刷新更新时间。"""
+
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            with self._connection() as connection:
+                cursor = connection.execute(
+                    """
+                    UPDATE sessions
+                    SET title = ?, updated_at = ?
+                    WHERE session_id = ?
+                    """,
+                    (title, now, session_id),
+                )
+            return cursor.rowcount == 1
+        except sqlite3.DatabaseError as exc:
+            raise PersistenceError(f"修改会话标题失败: {exc}") from exc
 
     def get_chat_history(
         self,

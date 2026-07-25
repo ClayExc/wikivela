@@ -50,6 +50,13 @@ class LLMCallError(AppException):
         super().__init__(50001, message, status_code=502)
 
 
+class ModelLoadError(AppException):
+    """Embedding / Reranker 模型无法从远端或本地缓存加载。"""
+
+    def __init__(self, message: str = "模型加载失败"):
+        super().__init__(50005, message, status_code=503)
+
+
 class VectorStoreError(AppException):
     def __init__(self, message: str = "向量库操作失败"):
         super().__init__(50002, message, status_code=500)

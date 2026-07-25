@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+
+from models.retrieval import RetrievalOutcome, RetrievalTimings
 
 
 class QAChainManager:
@@ -31,7 +33,12 @@ class QAChainManager:
         for index, document in enumerate(documents, start=1):
             source = document.metadata.get("source", "未知")
             page = document.metadata.get("page")
-            location = f"，第 {page} 页" if page is not None else ""
+            metadata_location = document.metadata.get("location")
+            location = (
+                f"，{metadata_location}"
+                if metadata_location
+                else (f"，第 {page} 页" if page is not None else "")
+            )
             formatted.append(
                 f"[{index}] 来源：{source}{location}\n{document.page_content}"
             )
@@ -85,8 +92,9 @@ class QAChainManager:
         response = (prompt | self._llm_factory()).invoke(inputs)
         return self._extract_answer_and_usage(response)
 
-    def create_qa_chain(self):
-        """创建基础 RAG 调用函数。"""
+    @staticmethod
+    def _base_qa_prompt() -> ChatPromptTemplate:
+        """基础问答 Prompt；非流式和流式链必须共用同一份约束。"""
 
         system_prompt = """
 你是一个专业的知识库问答助手。请根据提供的上下文信息回答用户的问题。
@@ -100,20 +108,137 @@ class QAChainManager:
 上下文信息（编号从1开始）：
 {context}
         """.strip()
-
-        prompt = ChatPromptTemplate.from_messages([
+        return ChatPromptTemplate.from_messages([
             ("system", system_prompt),
             ("human", "{input}"),
         ])
 
+    @staticmethod
+    def _history_qa_prompt() -> ChatPromptTemplate:
+        """带原始对话历史的答案生成 Prompt。"""
+
+        return ChatPromptTemplate.from_messages([
+            (
+                "system",
+                """根据以下上下文回答问题。
+回答规则：
+1. 只使用上下文中的信息回答，不要编造
+2. 引用关键信息时在句末标注来源编号[1][2]
+
+上下文（编号从1开始）：
+{context}""",
+            ),
+            MessagesPlaceholder("chat_history"),
+            ("human", "{input}"),
+        ])
+
+    @staticmethod
+    def _contextualize_prompt() -> ChatPromptTemplate:
+        """把依赖上下文的追问改写为可独立检索的问题。"""
+
+        return ChatPromptTemplate.from_messages([
+            (
+                "system",
+                "根据聊天历史，将用户的最新问题改写为独立、完整的问题。"
+                "直接输出改写后的问题，不要解释。",
+            ),
+            MessagesPlaceholder("chat_history"),
+            ("human", "{input}"),
+        ])
+
+    def _retrieve(self, query: str, inputs: Dict[str, Any]):
+        """统一调用带 trace 的检索入口，供单轮和多轮链复用。"""
+
+        if hasattr(self.retriever, "retrieve_with_trace"):
+            return self.retriever.retrieve_with_trace(
+                query,
+                allowed_doc_ids=inputs.get("allowed_doc_ids"),
+            )
+
+        # 兼容测试 Fake 和第三方仅实现 LangChain invoke 协议的 Retriever。
+        documents = self.retriever.invoke(query)
+        return RetrievalOutcome(
+            query=query,
+            mode="hybrid",
+            documents=documents,
+            candidates=[],
+            timings=RetrievalTimings(),
+        )
+
+    def prepare_retrieval(
+        self,
+        input_text: str,
+        *,
+        history: Optional[List[BaseMessage]] = None,
+        allowed_doc_ids: Optional[Sequence[str]] = None,
+    ) -> RetrievalOutcome:
+        """完成可选问题改写并检索，供 SSE 在生成答案前发送候选信息。"""
+
+        history = history or []
+        retrieval_query = input_text
+        if history:
+            contextualize_chain = (
+                self._contextualize_prompt()
+                | self._llm_factory()
+                | StrOutputParser()
+            )
+            retrieval_query = contextualize_chain.invoke(
+                {
+                    "input": input_text,
+                    "chat_history": history,
+                }
+            )
+        return self._retrieve(
+            retrieval_query,
+            {"allowed_doc_ids": allowed_doc_ids},
+        )
+
+    def stream_answer(
+        self,
+        input_text: str,
+        documents: List[Any],
+        *,
+        history: Optional[List[BaseMessage]] = None,
+    ) -> Iterator[tuple[str, Dict[str, int]]]:
+        """逐块生成答案。
+
+        LangChain 的 ``stream`` 返回增量消息块；Token 用量通常只出现在最后一个
+        块，因此调用方需要保留最后一次非零用量，而不是对各块简单累加。
+        """
+
+        history = history or []
+        if history:
+            prompt = self._history_qa_prompt()
+            inputs = {
+                "input": input_text,
+                "chat_history": history,
+                "context": self._format_docs(documents),
+            }
+        else:
+            prompt = self._base_qa_prompt()
+            inputs = {
+                "input": input_text,
+                "context": self._format_docs(documents),
+            }
+
+        for message in (prompt | self._llm_factory()).stream(inputs):
+            yield self._extract_answer_and_usage(message)
+
+    def create_qa_chain(self):
+        """创建基础 RAG 调用函数。"""
+
+        prompt = self._base_qa_prompt()
+
         def chain(inputs):
-            docs = self.retriever.invoke(inputs["input"])
+            retrieval = self._retrieve(inputs["input"], inputs)
+            docs = retrieval.documents
             if not docs:
                 return {
                     "input": inputs["input"],
                     "context": [],
                     "answer": self.NO_CONTEXT_ANSWER,
                     "usage": {},
+                    "retrieval": retrieval,
                 }
 
             answer, usage = self._answer(
@@ -128,6 +253,7 @@ class QAChainManager:
                 "context": docs,
                 "answer": answer,
                 "usage": usage,
+                "retrieval": retrieval,
             }
 
         return chain
@@ -135,23 +261,8 @@ class QAChainManager:
     def create_history_aware_chain(self):
         """创建支持多轮问题改写的 RAG 调用函数。"""
 
-        contextualize_q_prompt = ChatPromptTemplate.from_messages([
-            ("system", "根据聊天历史，将用户的最新问题改写为独立、完整的问题。直接输出改写后的问题，不要解释。"),
-            MessagesPlaceholder("chat_history"),
-            ("human", "{input}"),
-        ])
-
-        qa_prompt = ChatPromptTemplate.from_messages([
-            ("system", """根据以下上下文回答问题。
-回答规则：
-1. 只使用上下文中的信息回答，不要编造
-2. 引用关键信息时在句末标注来源编号[1][2]
-
-上下文（编号从1开始）：
-{context}"""),
-            MessagesPlaceholder("chat_history"),
-            ("human", "{input}"),
-        ])
+        contextualize_q_prompt = self._contextualize_prompt()
+        qa_prompt = self._history_qa_prompt()
 
         def chain(inputs):
             if inputs.get("chat_history"):
@@ -161,9 +272,10 @@ class QAChainManager:
                     | StrOutputParser()
                 )
                 standalone_question = contextualize_chain.invoke(inputs)
-                docs = self.retriever.invoke(standalone_question)
+                retrieval = self._retrieve(standalone_question, inputs)
             else:
-                docs = self.retriever.invoke(inputs["input"])
+                retrieval = self._retrieve(inputs["input"], inputs)
+            docs = retrieval.documents
 
             if not docs:
                 return {
@@ -171,6 +283,7 @@ class QAChainManager:
                     "context": [],
                     "answer": self.NO_CONTEXT_ANSWER,
                     "usage": {},
+                    "retrieval": retrieval,
                 }
 
             answer, usage = self._answer(
@@ -182,6 +295,7 @@ class QAChainManager:
                 "context": docs,
                 "answer": answer,
                 "usage": usage,
+                "retrieval": retrieval,
             }
 
         return chain

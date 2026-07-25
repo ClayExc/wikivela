@@ -38,13 +38,20 @@ ENV/
 data/uploads/*
 data/chroma_db/*
 data/sqlite/*
+data/models/*
 !data/uploads/.gitkeep
 !data/chroma_db/.gitkeep
 !data/sqlite/.gitkeep
+!data/models/.gitkeep
 
 # 日志
 logs/
 *.log
+
+# 本地黄金集、分块导出和评估报告可能包含用户文档内容。
+evaluation/*.local.jsonl
+evaluation/reports/*
+!evaluation/reports/.gitkeep
 
 # 缓存
 .cache/

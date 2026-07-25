@@ -32,8 +32,13 @@ class DocumentProcessor:
         loader = get_loader(file_ext)
         documents = loader.load(file_path, filename)
         if not documents:
+            detail = (
+                "；扫描版 PDF 需要后续 OCR 能力"
+                if file_ext == "pdf"
+                else ""
+            )
             raise DocumentParseError(
-                "未从文档中提取到有效文本；扫描版 PDF 需要后续 OCR 能力"
+                f"未从文档中提取到有效文本{detail}"
             )
 
         # 2. 分块

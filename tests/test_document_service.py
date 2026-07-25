@@ -84,6 +84,7 @@ def test_upload_assigns_stable_ids_and_delete_cleans_every_store(
     assert result.chunk_count == 1
     assert store.get_vector_ids(result.doc_id) == vector_store.added_ids
     assert retriever.documents[0].metadata["doc_id"] == result.doc_id
+    assert retriever.documents[0].metadata["file_type"] == "txt"
     assert (
         retriever.documents[0].metadata["chunk_id"]
         == vector_store.added_ids[0]

@@ -11,7 +11,7 @@ from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 
 from core.config import settings
-from core.exceptions import VectorStoreError
+from core.exceptions import AppException, VectorStoreError
 
 
 class VectorStoreManager:
@@ -62,34 +62,55 @@ class VectorStoreManager:
                 list(documents),
                 ids=list(ids) if ids is not None else None,
             )
+        except AppException:
+            # 保留模型加载错误等业务异常的错误码和可操作提示。
+            raise
         except Exception as exc:
-            raise VectorStoreError(f"向量入库失败: {exc}") from exc
+            raise VectorStoreError(
+                "向量入库失败，请根据 trace_id 查看服务日志"
+            ) from exc
 
-    def similarity_search(self, query: str, k: Optional[int] = None) -> list[Document]:
+    def similarity_search(
+        self,
+        query: str,
+        k: Optional[int] = None,
+        where_filter: Optional[dict] = None,
+    ) -> list[Document]:
         """返回稠密向量检索结果。"""
 
         try:
             return self.vector_store.similarity_search(
                 query,
                 k=k or settings.retrieve_top_k,
+                filter=where_filter,
             )
+        except AppException:
+            raise
         except Exception as exc:
-            raise VectorStoreError(f"向量检索失败: {exc}") from exc
+            raise VectorStoreError(
+                "向量检索失败，请根据 trace_id 查看服务日志"
+            ) from exc
 
     def similarity_search_with_score(
         self,
         query: str,
         k: Optional[int] = None,
+        where_filter: Optional[dict] = None,
     ):
-        """返回携带距离分数的稠密检索结果。"""
+        """返回携带距离的稠密检索结果，可在向量检索前应用元数据过滤。"""
 
         try:
             return self.vector_store.similarity_search_with_score(
                 query,
                 k=k or settings.retrieve_top_k,
+                filter=where_filter,
             )
+        except AppException:
+            raise
         except Exception as exc:
-            raise VectorStoreError(f"向量检索失败: {exc}") from exc
+            raise VectorStoreError(
+                "向量检索失败，请根据 trace_id 查看服务日志"
+            ) from exc
 
     def delete(self, ids: List[str]) -> None:
         """按稳定向量 ID 批量删除；空列表保持幂等。"""
@@ -97,9 +118,19 @@ class VectorStoreManager:
         if not ids:
             return
         try:
-            self.vector_store.delete(ids=ids)
+            # 删除无需计算向量。直接操作 collection，避免入库失败后的
+            # 回滚阶段再次初始化或下载 Embedding 模型。
+            collection = self.client.get_collection(self.collection_name)
+            collection.delete(ids=ids)
+        except NotFoundError:
+            # collection 尚未创建等同于没有待删除数据，回滚保持幂等。
+            return
+        except AppException:
+            raise
         except Exception as exc:
-            raise VectorStoreError(f"删除向量失败: {exc}") from exc
+            raise VectorStoreError(
+                "删除向量失败，请根据 trace_id 查看服务日志"
+            ) from exc
 
     def get_collection_stats(self) -> int:
         """获取向量数量；Collection 尚未创建时返回 0。"""

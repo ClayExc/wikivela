@@ -1,10 +1,7 @@
 # 尚未进入主流程的后续阶段依赖。只有开发对应功能时才需要安装。
 -r requirements.txt
 
-# Word / PPT / Excel / 复杂文档解析
-python-docx==1.1.2
-python-pptx==1.0.2
-openpyxl==3.1.5
+# 复杂文档解析
 markdown==3.7
 unstructured==0.24.1
 
