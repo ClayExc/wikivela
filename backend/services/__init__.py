@@ -1,7 +1,6 @@
-"""
-业务服务层
-"""
-from .document_service import document_service
-from .qa_service import qa_service
+"""业务服务层。实例由 ``core.deps`` 统一创建。"""
 
-__all__ = ["document_service", "qa_service"]
+from .document_service import DocumentService
+from .qa_service import QAService
+
+__all__ = ["DocumentService", "QAService"]

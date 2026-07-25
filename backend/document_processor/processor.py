@@ -1,28 +1,26 @@
-"""
-文档处理器
-统一入口，负责调用加载器和分块器
-"""
+"""文档解析与分块的统一入口。"""
+
 from pathlib import Path
-from typing import List
+from typing import List, Optional
+
 from langchain_core.documents import Document
 from loguru import logger
 
 from core.config import settings
-from core.exceptions import FileFormatError
+from core.exceptions import DocumentParseError, FileFormatError
 from .loaders import get_loader
-from .splitters import DEFAULT_SPLITTER
+from .splitters import BaseSplitter, DEFAULT_SPLITTER
 
 
 class DocumentProcessor:
-    """文档处理器统一入口"""
+    """根据扩展名选择 Loader，再通过可替换的 Splitter 生成分块。"""
 
-    def __init__(self):
-        self.text_splitter = DEFAULT_SPLITTER()
+    def __init__(self, text_splitter: Optional[BaseSplitter] = None):
+        self.text_splitter = text_splitter or DEFAULT_SPLITTER()
 
     def process_file(self, file_path: str, filename: str) -> List[Document]:
-        """
-        处理单个文件，返回分块后的Document列表
-        """
+        """处理单个文件并返回分块后的 LangChain Document 列表。"""
+
         file_ext = Path(filename).suffix.lower().lstrip(".")
 
         if file_ext not in settings.allowed_extensions:
@@ -33,9 +31,16 @@ class DocumentProcessor:
         # 1. 加载文档
         loader = get_loader(file_ext)
         documents = loader.load(file_path, filename)
+        if not documents:
+            raise DocumentParseError(
+                "未从文档中提取到有效文本；扫描版 PDF 需要后续 OCR 能力"
+            )
 
         # 2. 分块
         chunks = self.text_splitter.split_documents(documents)
+        if not chunks:
+            raise DocumentParseError("文档分块结果为空")
+
         logger.info(f"文件 {filename} 解析完成，共 {len(chunks)} 个分块")
 
         return chunks

@@ -37,8 +37,10 @@ ENV/
 # 数据文件
 data/uploads/*
 data/chroma_db/*
+data/sqlite/*
 !data/uploads/.gitkeep
 !data/chroma_db/.gitkeep
+!data/sqlite/.gitkeep
 
 # 日志
 logs/

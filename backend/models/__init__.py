@@ -1,10 +1,23 @@
-"""
-数据模型包
-"""
-from .document import DocumentMeta, Chunk
-from .chat import ChatRequest, ChatResponse, SourceInfo, Usage
+"""稳定的数据模型导出。"""
+
+from .chat import (
+    ChatHistoryResponse,
+    ChatMessage,
+    ChatRequest,
+    ChatResponse,
+    SourceInfo,
+    Usage,
+)
+from .document import Chunk, DocumentMeta, KnowledgeBaseStats
 
 __all__ = [
-    "DocumentMeta", "Chunk",
-    "ChatRequest", "ChatResponse", "SourceInfo", "Usage"
+    "DocumentMeta",
+    "Chunk",
+    "KnowledgeBaseStats",
+    "ChatRequest",
+    "ChatResponse",
+    "ChatMessage",
+    "ChatHistoryResponse",
+    "SourceInfo",
+    "Usage",
 ]

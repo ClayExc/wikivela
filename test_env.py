@@ -1,111 +1,153 @@
+"""本地环境自检脚本。
+
+默认只检查依赖、应用导入和 SQLite，不下载 Embedding 模型，也不调用外部 LLM。
+需要验证 LLM 网关时显式运行：``python test_env.py --check-llm``。
 """
-环境验证脚本
-运行: python test_env.py
-验证所有核心依赖是否正常，包括LLM API连通性
-"""
-import sys
+
+from __future__ import annotations
+
+import argparse
 import os
+import sys
+from importlib.metadata import PackageNotFoundError, version
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'backend'))
 
-print("=" * 60)
-print("🔍 开始验证环境...")
-print("=" * 60)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "backend"))
 
-errors = []
 
-# 1. 测试基础框架
-print("\n[1/6] 测试基础框架...")
-try:
-    import fastapi
-    import uvicorn
-    import pydantic
-    print(f"  ✅ FastAPI: {fastapi.__version__}")
-    print(f"  ✅ Pydantic: {pydantic.__version__}")
-except Exception as e:
-    errors.append(f"基础框架: {e}")
-    print(f"  ❌ 错误: {e}")
+def check_package_group(name: str, packages: list[str], errors: list[str]) -> None:
+    """检查一组发行包是否已安装，并输出可复现的版本信息。"""
 
-# 2. 测试LangChain
-print("\n[2/6] 测试LangChain...")
-try:
-    import langchain
-    import langchain_core
-    import langchain_community
-    from langchain_text_splitters import RecursiveCharacterTextSplitter
-    print(f"  ✅ LangChain: {langchain.__version__}")
-    print(f"  ✅ LangChain-Core: {langchain_core.__version__}")
-    print(f"  ✅ Text Splitter: 导入成功")
-except Exception as e:
-    errors.append(f"LangChain: {e}")
-    print(f"  ❌ 错误: {e}")
+    print(f"\n[{name}]")
+    for package in packages:
+        try:
+            print(f"  OK {package}=={version(package)}")
+        except PackageNotFoundError:
+            message = f"{package} 未安装"
+            errors.append(message)
+            print(f"  FAIL {message}")
 
-# 3. 测试ChromaDB
-print("\n[3/6] 测试ChromaDB...")
-try:
-    import chromadb
-    from langchain_chroma import Chroma
-    print(f"  ✅ ChromaDB: {chromadb.__version__}")
-    print(f"  ✅ langchain-chroma: 导入成功")
-except Exception as e:
-    errors.append(f"ChromaDB: {e}")
-    print(f"  ❌ 错误: {e}")
 
-# 4. 测试文档解析
-print("\n[4/6] 测试文档解析...")
-try:
-    import pypdf
-    from document_processor.processor import DocumentProcessor
-    print(f"  ✅ PyPDF: {pypdf.__version__}")
-    print(f"  ✅ DocumentProcessor: 导入成功")
-except Exception as e:
-    errors.append(f"文档解析: {e}")
-    print(f"  ❌ 错误: {e}")
+def check_application_import(errors: list[str]) -> None:
+    """导入应用并确认核心路由已注册，不触发模型加载。"""
 
-# 5. 测试工具库
-print("\n[5/6] 测试工具库...")
-try:
-    import numpy
-    import pandas
-    import jieba
-    import tiktoken
-    from loguru import logger
-    print(f"  ✅ NumPy: {numpy.__version__}")
-    print(f"  ✅ Pandas: {pandas.__version__}")
-    print(f"  ✅ Jieba/Tiktoken/Loguru: 导入成功")
-except Exception as e:
-    errors.append(f"工具库: {e}")
-    print(f"  ❌ 错误: {e}")
+    print("\n[应用导入]")
+    try:
+        from main import app
 
-# 6. 测试LLM API连通性
-print("\n[6/6] 测试LLM API连通性...")
-try:
-    from core.llm import get_llm
-    from core.config import settings
+        paths = {route.path for route in app.routes}
+        required_paths = {
+            "/health",
+            "/api/v1/chat",
+            "/api/v1/document/upload",
+            "/api/v1/kb/stats",
+        }
+        missing = required_paths - paths
+        if missing:
+            raise RuntimeError(f"缺少路由: {sorted(missing)}")
+        print(f"  OK FastAPI 应用可导入，已注册 {len(paths)} 条路由")
+    except Exception as exc:
+        errors.append(f"应用导入失败: {exc}")
+        print(f"  FAIL {exc}")
 
-    if not settings.llm_api_key:
-        print("  ⚠️  未配置LLM_API_KEY，跳过API测试")
-        print("     请在.env文件中配置LLM_API_KEY后再测试")
-    else:
-        print(f"  📡 正在调用LLM: {settings.llm_model}")
-        llm = get_llm()
-        response = llm.invoke("你好，请用一句话介绍你自己")
-        answer = response.content
-        print(f"  ✅ LLM调用成功！")
-        print(f"  📝 返回结果: {answer[:100]}..." if len(answer) > 100 else f"  📝 返回结果: {answer}")
-except Exception as e:
-    errors.append(f"LLM API: {e}")
-    print(f"  ❌ LLM调用失败: {e}")
-    print("     请检查.env中的LLM_API_KEY、LLM_BASE_URL、LLM_MODEL是否正确")
 
-# 总结
-print("\n" + "=" * 60)
-if errors:
-    print(f"❌ 发现 {len(errors)} 个问题:")
-    for i, err in enumerate(errors, 1):
-        print(f"  {i}. {err}")
-else:
-    print("✅ 所有依赖验证通过！")
-    print("\n🚀 启动服务命令: python run.py")
-    print("📖 接口文档: http://localhost:8000/docs")
-print("=" * 60)
+def check_sqlite(errors: list[str]) -> None:
+    """验证 SQLite schema 可以初始化和查询。"""
+
+    print("\n[SQLite]")
+    try:
+        from core.deps import get_metadata_store
+
+        store = get_metadata_store()
+        if not store.ping():
+            raise RuntimeError("SQLite ping 失败")
+        stats = store.get_stats()
+        print(
+            "  OK "
+            f"documents={stats.document_count}, "
+            f"chunks={stats.chunk_count}, "
+            f"sessions={stats.session_count}"
+        )
+    except Exception as exc:
+        errors.append(f"SQLite 检查失败: {exc}")
+        print(f"  FAIL {exc}")
+
+
+def check_llm(errors: list[str]) -> None:
+    """显式调用一次 LLM，不输出 API Key。"""
+
+    print("\n[LLM]")
+    try:
+        from core.llm import get_llm
+
+        response = get_llm().invoke("请只回复：连接成功")
+        print(f"  OK {str(response.content)[:100]}")
+    except Exception as exc:
+        errors.append(f"LLM 调用失败: {exc}")
+        print(f"  FAIL {exc}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="检查本地开发环境")
+    parser.add_argument(
+        "--check-llm",
+        action="store_true",
+        help="额外执行一次真实 LLM API 调用",
+    )
+    args = parser.parse_args()
+    errors: list[str] = []
+
+    print("=" * 60)
+    print("Personal KB QA System - 环境检查")
+    print("=" * 60)
+    check_package_group(
+        "Web",
+        [
+            "fastapi",
+            "uvicorn",
+            "pydantic",
+            "pydantic-settings",
+            "python-multipart",
+        ],
+        errors,
+    )
+    check_package_group(
+        "LangChain",
+        [
+            "langchain-core",
+            "langchain-openai",
+            "langchain-chroma",
+            "langchain-huggingface",
+            "langchain-text-splitters",
+        ],
+        errors,
+    )
+    check_package_group(
+        "Retrieval",
+        [
+            "chromadb",
+            "sentence-transformers",
+            "pypdf",
+            "jieba",
+            "rank-bm25",
+        ],
+        errors,
+    )
+    check_application_import(errors)
+    check_sqlite(errors)
+    if args.check_llm:
+        check_llm(errors)
+
+    print("\n" + "=" * 60)
+    if errors:
+        print(f"检查失败，共 {len(errors)} 项：")
+        for index, error in enumerate(errors, start=1):
+            print(f"  {index}. {error}")
+        return 1
+
+    print("检查通过。可运行：python run.py")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

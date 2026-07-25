@@ -1,7 +1,5 @@
-"""
-API层
-"""
-from .chat import router as chat_router
-from .document import router as document_router
+"""API 路由模块。"""
 
-__all__ = ["chat_router", "document_router"]
+from . import chat, document, knowledge_base
+
+__all__ = ["chat", "document", "knowledge_base"]

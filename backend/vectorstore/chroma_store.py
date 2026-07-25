@@ -1,54 +1,113 @@
-"""
-Chroma向量数据库封装
-适配ChromaDB 1.x + langchain-chroma 1.x新API
-"""
-from langchain_chroma import Chroma
-from langchain_core.embeddings import Embeddings
-from typing import List, Optional
+"""Chroma 向量数据库封装。"""
+
+from __future__ import annotations
+
+from typing import Callable, List, Optional, Sequence
+
 import chromadb
+from chromadb.errors import NotFoundError
+from langchain_chroma import Chroma
+from langchain_core.documents import Document
+from langchain_core.embeddings import Embeddings
 
 from core.config import settings
+from core.exceptions import VectorStoreError
 
 
 class VectorStoreManager:
-    """向量数据库管理器"""
+    """提供显式向量 ID、批量删除和延迟 Embedding 初始化。"""
 
-    def __init__(self, embedding_function: Embeddings):
-        self.embedding_function = embedding_function
+    def __init__(
+        self,
+        embedding_factory: Callable[[], Embeddings],
+        persist_dir: Optional[str] = None,
+        collection_name: Optional[str] = None,
+    ):
+        self._embedding_factory = embedding_factory
+        self.persist_dir = persist_dir or settings.chroma_persist_dir
+        self.collection_name = collection_name or settings.chroma_collection_name
         self._vector_store: Optional[Chroma] = None
-        # ChromaDB 1.x: 先创建持久化客户端
-        self._client = chromadb.PersistentClient(path=settings.chroma_persist_dir)
+        self._client: Optional[chromadb.ClientAPI] = None
+
+    @property
+    def client(self):
+        """延迟创建 Chroma 客户端。"""
+
+        if self._client is None:
+            self._client = chromadb.PersistentClient(path=self.persist_dir)
+        return self._client
 
     @property
     def vector_store(self) -> Chroma:
-        """获取或初始化向量库"""
+        """首次向量操作时才加载 Embedding 模型和 Chroma Collection。"""
+
         if self._vector_store is None:
             self._vector_store = Chroma(
-                client=self._client,
-                collection_name=settings.chroma_collection_name,
-                embedding_function=self.embedding_function,
+                client=self.client,
+                collection_name=self.collection_name,
+                embedding_function=self._embedding_factory(),
+                collection_metadata={"hnsw:space": "cosine"},
             )
         return self._vector_store
 
-    def add_documents(self, documents):
-        """添加文档到向量库"""
-        return self.vector_store.add_documents(documents)
+    def add_documents(
+        self,
+        documents: Sequence[Document],
+        ids: Optional[Sequence[str]] = None,
+    ) -> list[str]:
+        """批量写入文档，优先使用业务层生成的稳定 chunk ID。"""
 
-    def similarity_search(self, query: str, k: int = None):
-        """相似度检索"""
-        k = k or settings.retrieve_top_k
-        return self.vector_store.similarity_search(query, k=k)
+        try:
+            return self.vector_store.add_documents(
+                list(documents),
+                ids=list(ids) if ids is not None else None,
+            )
+        except Exception as exc:
+            raise VectorStoreError(f"向量入库失败: {exc}") from exc
 
-    def similarity_search_with_score(self, query: str, k: int = None):
-        """带分数的相似度检索"""
-        k = k or settings.retrieve_top_k
-        return self.vector_store.similarity_search_with_score(query, k=k)
+    def similarity_search(self, query: str, k: Optional[int] = None) -> list[Document]:
+        """返回稠密向量检索结果。"""
 
-    def delete(self, ids: List[str]):
-        """删除指定ID的文档"""
-        return self.vector_store.delete(ids=ids)
+        try:
+            return self.vector_store.similarity_search(
+                query,
+                k=k or settings.retrieve_top_k,
+            )
+        except Exception as exc:
+            raise VectorStoreError(f"向量检索失败: {exc}") from exc
 
-    def get_collection_stats(self):
-        """获取集合统计信息"""
-        collection = self._client.get_collection(settings.chroma_collection_name)
-        return collection.count()
+    def similarity_search_with_score(
+        self,
+        query: str,
+        k: Optional[int] = None,
+    ):
+        """返回携带距离分数的稠密检索结果。"""
+
+        try:
+            return self.vector_store.similarity_search_with_score(
+                query,
+                k=k or settings.retrieve_top_k,
+            )
+        except Exception as exc:
+            raise VectorStoreError(f"向量检索失败: {exc}") from exc
+
+    def delete(self, ids: List[str]) -> None:
+        """按稳定向量 ID 批量删除；空列表保持幂等。"""
+
+        if not ids:
+            return
+        try:
+            self.vector_store.delete(ids=ids)
+        except Exception as exc:
+            raise VectorStoreError(f"删除向量失败: {exc}") from exc
+
+    def get_collection_stats(self) -> int:
+        """获取向量数量；Collection 尚未创建时返回 0。"""
+
+        try:
+            collection = self.client.get_collection(self.collection_name)
+            return collection.count()
+        except NotFoundError:
+            return 0
+        except Exception as exc:
+            raise VectorStoreError(f"读取向量库统计失败: {exc}") from exc
