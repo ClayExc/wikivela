@@ -1,8 +1,8 @@
 # Personal Knowledge Base QA System — Architecture
 
-> 文档版本：0.5
+> 文档版本：0.6
 >
-> 对应应用版本：0.4.0
+> 对应应用版本：0.5.0
 >
 > 最后更新：2026-07-25
 
@@ -169,6 +169,8 @@ flowchart LR
 - 服务启动只恢复 BM25，不加载 Embedding 或 Reranker。
 - 查询、模式、过滤白名单、检索参数和语料版本共同组成缓存键。
 - 缓存采用进程内 TTL + 有限 LRU；上传、删除或 BM25 重建会提升版本并清空缓存。
+- Prompt 前使用字符 n-gram 去除高度重叠分块，并优先选择不同 doc_id；若知识库
+  只有单篇长文档，再按原排名补足，避免为了多样性损失上下文。
 
 ### Chain 层
 
@@ -180,7 +182,8 @@ QA Chain 包含：
 4. 将分块按稳定编号写入 Prompt。
 5. 调用 ChatModel，解析答案和 Token usage。
 
-当前引用能力是“检索分块编号 + 来源列表”，还不是句子级事实对齐。
+引用仍是“检索分块编号 + 来源列表”，但生成 Prompt 会声明合法编号上限，流式和
+非流式出口都会移除越界数字引用。该校验保证编号存在，不等价于句子级事实对齐。
 
 ## 4. 启动与依赖生命周期
 
@@ -218,6 +221,7 @@ Chroma collection，不依赖 Embedding，因此入库补偿不会再次触发�
 erDiagram
     DOCUMENTS ||--o{ CHUNKS : contains
     SESSIONS ||--o{ MESSAGES : contains
+    SESSIONS ||--o{ QA_AUDITS : audits
 
     DOCUMENTS {
         text doc_id PK
@@ -255,6 +259,21 @@ erDiagram
         text content
         text created_at
     }
+
+    QA_AUDITS {
+        int id PK
+        text session_id FK
+        text created_at
+        int source_count
+        int citations_total
+        int citations_valid
+        int citations_invalid
+        int total_tokens
+        real retrieval_ms
+        real elapsed_ms
+        int context_candidates
+        int context_selected
+    }
 ```
 
 数据库启用：
@@ -263,7 +282,7 @@ erDiagram
 - WAL journal
 - 文档 MD5 条件唯一索引
 - chunk 的 doc_id 索引
-- `user_version=2`；旧库启动时幂等增加 `sessions.title`
+- `user_version=3`；旧库启动时幂等增加 `sessions.title` 和 `qa_audits`
 - message 的 session_id/id 组合索引
 
 时间统一以带时区的 UTC ISO-8601 保存。
@@ -359,6 +378,8 @@ sequenceDiagram
 | DELETE | `/api/v1/chat/history/{session_id}` | 已实现 |
 | GET | `/api/v1/kb/stats` | 已实现 |
 | GET | `/api/v1/kb/runtime-metrics` | 已实现，进程内聚合指标 |
+| GET | `/api/v1/kb/quality-stats` | 已实现，匿名质量聚合 |
+| GET | `/api/v1/kb/integrity` | 已实现，只读一致性检查 |
 | POST | `/api/v1/document/{doc_id}/reindex` | 规划中 |
 | POST | `/api/v1/evaluate/run` | 规划中 |
 
@@ -532,16 +553,19 @@ frontend/
 
 - Word/PPT/Excel Loader。
 - Office 表格结构保留和完整行分块。
+- 近重复上下文压缩、来源多样性优先和单文档回退补足。
 
 待评估：
 
 - 扫描 PDF OCR。
-- 语义分块、父子分块、上下文压缩。
+- 语义分块和父子分块。
 - HyDE 和意图分类，必须由评估数据驱动启用。
 
 ### Phase 5：评估与运维
 
-- 已完成当前进程的请求、问答、流、缓存和延迟基础指标及前端展示。
+- 已完成当前进程的请求、问答、流、缓存、引用和上下文压缩指标。
+- 已完成跨重启匿名问答质量审计、引用覆盖率及前端展示。
+- 已完成 SQLite、Chroma 和原始文件的只读一致性检查。
 - RAGAS 集成、评估集版本化。
 - Prometheus/OpenTelemetry、Token 成本和跨进程监控。
 - 重建索引、数据校验和备份恢复命令。
@@ -553,4 +577,5 @@ frontend/
 - Next.js 对话、引用、检索解释和文档管理界面。
 - 文档/类型多选、上传进度、批量删除、失败 Trace ID 与响应式抽屉。
 - SSE 实时状态、增量回答、停止生成与后端会话分页列表。
-- 运行指标弹窗；后端新增聚合统计时须同步设计前端展示。
+- 对话、文档表、上传队列、来源和候选均有独立滚动边界。
+- 运行/质量/一致性指标弹窗；后端新增聚合统计时须同步设计前端展示。

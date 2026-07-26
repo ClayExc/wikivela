@@ -9,10 +9,16 @@ from langchain_core.messages import HumanMessage, AIMessage
 from loguru import logger
 
 from chains.qa_chain import QAChainManager
+from chains.citations import (
+    CitationStreamFilter,
+    CitationValidation,
+    validate_citations,
+)
 from core.config import settings
 from core.exceptions import AppException, LLMCallError, ParamError, SessionNotFoundError
 from core.metrics import runtime_metrics
 from models.chat import ChatRequest, ChatResponse, SourceInfo, Usage
+from models.quality import QAQualityAudit
 from models.retrieval import ResolvedRetrievalFilter
 from retriever.hybrid_retriever import HybridRetriever
 from storage.metadata_store import MetadataStore
@@ -153,6 +159,43 @@ class QAService:
             ),
         )
 
+    def _record_quality_audit(
+        self,
+        *,
+        session_id: str,
+        answer: str,
+        sources: List[SourceInfo],
+        usage: Usage,
+        retrieval,
+        citations: CitationValidation,
+        elapsed_ms: float,
+    ) -> None:
+        """尽力记录匿名质量特征；审计失败不能覆盖已经生成的用户答案。"""
+
+        try:
+            selection = retrieval.context_selection
+            self.metadata_store.record_qa_audit(
+                QAQualityAudit(
+                    session_id=session_id,
+                    source_count=len(sources),
+                    citations_total=citations.total,
+                    citations_valid=citations.valid,
+                    citations_invalid=citations.invalid,
+                    answer_char_count=len(answer),
+                    prompt_tokens=usage.prompt_tokens,
+                    completion_tokens=usage.completion_tokens,
+                    total_tokens=usage.total_tokens,
+                    retrieval_ms=retrieval.timings.total_ms,
+                    elapsed_ms=elapsed_ms,
+                    cache_hit=retrieval.timings.cache_hit,
+                    retrieval_mode=retrieval.mode,
+                    context_candidates=selection.input_candidates,
+                    context_selected=selection.selected_candidates,
+                )
+            )
+        except Exception:
+            logger.exception("问答质量审计写入失败: session={}", session_id)
+
     def _chat_impl(self, request: ChatRequest) -> tuple[ChatResponse, float]:
         """完成非流式问答并返回响应及检索耗时，供指标层复用。"""
 
@@ -197,15 +240,35 @@ class QAService:
             logger.exception("问答流程失败")
             raise LLMCallError("问答生成失败，请稍后重试") from exc
 
-        answer = result["answer"]
         source_docs = result.get("context", [])
+        citation_validation = validate_citations(
+            result["answer"],
+            len(source_docs),
+        )
+        answer = citation_validation.answer
+        runtime_metrics.citation_validation(
+            total=citation_validation.total,
+            invalid=citation_validation.invalid,
+        )
+        if citation_validation.removed_numbers:
+            logger.warning(
+                "已移除越界引用: session={}, source_count={}, numbers={}",
+                session_id,
+                len(source_docs),
+                citation_validation.removed_numbers,
+            )
         retrieval = result.get("retrieval")
         self._log_retrieval(
             retrieval,
             filter_notice,
             resolved_filter.effective,
         )
+        runtime_metrics.context_selection(
+            candidates=retrieval.context_selection.input_candidates,
+            selected=retrieval.context_selection.selected_candidates,
+        )
         sources = self._build_sources(source_docs)
+        usage = Usage(**result.get("usage", {}))
 
         self.metadata_store.append_exchange(session_id, request.query, answer)
 
@@ -216,12 +279,22 @@ class QAService:
             elapsed,
             len(sources),
         )
+        if retrieval is not None:
+            self._record_quality_audit(
+                session_id=session_id,
+                answer=answer,
+                sources=sources,
+                usage=usage,
+                retrieval=retrieval,
+                citations=citation_validation,
+                elapsed_ms=elapsed * 1000,
+            )
 
         response = ChatResponse(
             answer=answer,
             sources=sources,
             session_id=session_id,
-            usage=Usage(**result.get("usage", {})),
+            usage=usage,
             elapsed=elapsed,
             retrieval_debug=(
                 retrieval.to_debug(filters=resolved_filter.effective)
@@ -311,10 +384,15 @@ class QAService:
                 filter_notice,
                 resolved_filter.effective,
             )
+            runtime_metrics.context_selection(
+                candidates=retrieval.context_selection.input_candidates,
+                selected=retrieval.context_selection.selected_candidates,
+            )
 
             source_docs = retrieval.documents
             usage: Dict[str, int] = {}
             answer_parts: list[str] = []
+            citation_validation = validate_citations("", len(source_docs))
             yield {
                 "event": "status",
                 "data": {"stage": "generating", "message": "正在组织回答"},
@@ -327,33 +405,65 @@ class QAService:
                     "data": {"content": QAChainManager.NO_CONTEXT_ANSWER},
                 }
             else:
+                citation_filter = CitationStreamFilter(len(source_docs))
                 for content, chunk_usage in qa_manager.stream_answer(
                     request.query,
                     source_docs,
                     history=history,
                 ):
                     if content:
-                        answer_parts.append(content)
-                        yield {
-                            "event": "delta",
-                            "data": {"content": content},
-                        }
+                        filtered_content = citation_filter.feed(content)
+                        if filtered_content:
+                            answer_parts.append(filtered_content)
+                            yield {
+                                "event": "delta",
+                                "data": {"content": filtered_content},
+                            }
                     if any(chunk_usage.values()):
                         usage = chunk_usage
+                tail, citation_validation = citation_filter.finish()
+                if tail:
+                    answer_parts.append(tail)
+                    yield {
+                        "event": "delta",
+                        "data": {"content": tail},
+                    }
+                runtime_metrics.citation_validation(
+                    total=citation_validation.total,
+                    invalid=citation_validation.invalid,
+                )
+                if citation_validation.removed_numbers:
+                    logger.warning(
+                        "已移除流式越界引用: session={}, "
+                        "source_count={}, numbers={}",
+                        session_id,
+                        len(source_docs),
+                        citation_validation.removed_numbers,
+                    )
 
             answer = "".join(answer_parts)
             sources = self._build_sources(source_docs)
+            usage_model = Usage(**usage)
             self.metadata_store.append_exchange(
                 session_id,
                 request.query,
                 answer,
             )
             elapsed = time.perf_counter() - metric_start
+            self._record_quality_audit(
+                session_id=session_id,
+                answer=answer,
+                sources=sources,
+                usage=usage_model,
+                retrieval=retrieval,
+                citations=citation_validation,
+                elapsed_ms=elapsed * 1000,
+            )
             response = ChatResponse(
                 answer=answer,
                 sources=sources,
                 session_id=session_id,
-                usage=Usage(**usage),
+                usage=usage_model,
                 elapsed=elapsed,
                 retrieval_debug=(
                     retrieval.to_debug(filters=resolved_filter.effective)

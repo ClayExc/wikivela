@@ -17,6 +17,7 @@ from rank_bm25 import BM25Okapi
 from core.config import settings
 from core.metrics import runtime_metrics
 from models.retrieval import (
+    ContextSelectionStats,
     RankedDocument,
     RetrievalMode,
     RetrievalOutcome,
@@ -40,6 +41,11 @@ class HybridRetriever:
         self.rrf_k = settings.rrf_k
         self.dense_weight = settings.dense_rrf_weight
         self.sparse_weight = settings.sparse_rrf_weight
+        self.context_compression_enabled = settings.context_compression_enabled
+        self.context_dedup_threshold = settings.context_dedup_threshold
+        self.context_max_chunks_per_document = (
+            settings.context_max_chunks_per_document
+        )
         self.bm25: Optional[BM25Okapi] = None
         self.documents: List[Document] = []
         self.reranker: Optional[BGEReranker] = None
@@ -152,6 +158,9 @@ class HybridRetriever:
             self.rrf_k,
             self.dense_weight,
             self.sparse_weight,
+            self.context_compression_enabled,
+            self.context_dedup_threshold,
+            self.context_max_chunks_per_document,
         )
 
     def _get_cached(self, key: tuple) -> Optional[RetrievalOutcome]:
@@ -417,6 +426,120 @@ class HybridRetriever:
         result = callable_(*args, **kwargs)
         return result, (perf_counter() - start) * 1000
 
+    @staticmethod
+    def _document_scope_key(candidate: RankedDocument) -> str:
+        """用于来源多样性约束的文档级键，兼容旧分块缺少 doc_id。"""
+
+        metadata = candidate.document.metadata
+        return str(
+            metadata.get("doc_id")
+            or metadata.get("source")
+            or HybridRetriever._document_key(candidate.document)
+        )
+
+    @staticmethod
+    def _content_ngrams(text: str, size: int = 3) -> set[str]:
+        """生成轻量字符 n-gram，用于识别递归分块产生的高度重叠文本。"""
+
+        normalized = "".join(text.lower().split())
+        if not normalized:
+            return set()
+        if len(normalized) <= size:
+            return {normalized}
+        return {
+            normalized[index:index + size]
+            for index in range(len(normalized) - size + 1)
+        }
+
+    def _is_near_duplicate(
+        self,
+        candidate: RankedDocument,
+        selected_signatures: list[set[str]],
+    ) -> bool:
+        signature = self._content_ngrams(candidate.document.page_content)
+        if not signature:
+            return False
+        for existing in selected_signatures:
+            union = signature | existing
+            if not union:
+                continue
+            similarity = len(signature & existing) / len(union)
+            if similarity >= self.context_dedup_threshold:
+                return True
+        return False
+
+    def _select_context_candidates(
+        self,
+        candidates: List[RankedDocument],
+    ) -> tuple[List[RankedDocument], ContextSelectionStats]:
+        """先去除近重复，再优先选择不同文档，最后按原排名补足 Top-K。"""
+
+        if not self.context_compression_enabled:
+            selected = candidates[: self.final_top_k]
+            return selected, ContextSelectionStats(
+                input_candidates=len(candidates),
+                unique_candidates=len(candidates),
+                selected_candidates=len(selected),
+                distinct_documents=len({
+                    self._document_scope_key(candidate)
+                    for candidate in selected
+                }),
+            )
+
+        unique: list[RankedDocument] = []
+        signatures: list[set[str]] = []
+        duplicates_removed = 0
+        for candidate in candidates:
+            if self._is_near_duplicate(candidate, signatures):
+                duplicates_removed += 1
+                continue
+            unique.append(candidate)
+            signatures.append(
+                self._content_ngrams(candidate.document.page_content)
+            )
+
+        selected: list[RankedDocument] = []
+        deferred: list[RankedDocument] = []
+        per_document: dict[str, int] = {}
+        for candidate in unique:
+            scope_key = self._document_scope_key(candidate)
+            if (
+                per_document.get(scope_key, 0)
+                >= self.context_max_chunks_per_document
+            ):
+                deferred.append(candidate)
+                continue
+            selected.append(candidate)
+            per_document[scope_key] = per_document.get(scope_key, 0) + 1
+            if len(selected) >= self.final_top_k:
+                break
+
+        # 知识库只有单个长文档时仍需要足够上下文，因此在多样性优先后按原排名补足。
+        if len(selected) < self.final_top_k:
+            selected_keys = {
+                self._document_key(candidate.document)
+                for candidate in selected
+            }
+            for candidate in deferred:
+                if self._document_key(candidate.document) in selected_keys:
+                    continue
+                selected.append(candidate)
+                selected_keys.add(self._document_key(candidate.document))
+                if len(selected) >= self.final_top_k:
+                    break
+
+        return selected, ContextSelectionStats(
+            input_candidates=len(candidates),
+            unique_candidates=len(unique),
+            selected_candidates=len(selected),
+            near_duplicates_removed=duplicates_removed,
+            distinct_documents=len({
+                self._document_scope_key(candidate)
+                for candidate in selected
+            }),
+            max_chunks_per_document=self.context_max_chunks_per_document,
+        )
+
     def retrieve_with_trace(
         self,
         query: str,
@@ -494,7 +617,11 @@ class HybridRetriever:
             candidates = self._rerank_candidates(query, candidates)
             rerank_ms = (perf_counter() - rerank_start) * 1000
 
-        selected = candidates[: self.final_top_k]
+        selected, context_selection = self._select_context_candidates(
+            candidates
+        )
+        for candidate in candidates:
+            candidate.final_rank = None
         for rank, candidate in enumerate(selected, start=1):
             candidate.final_rank = rank
 
@@ -511,6 +638,7 @@ class HybridRetriever:
             documents=[candidate.document for candidate in selected],
             candidates=candidates,
             timings=timings,
+            context_selection=context_selection,
         )
         if cache_key is not None:
             self._put_cached(cache_key, outcome)

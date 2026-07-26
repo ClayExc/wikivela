@@ -55,7 +55,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title="个人知识库智能问答系统",
     description="基于 LangChain + ChromaDB + SQLite 的 RAG 问答系统",
-    version="0.4.0",
+    version="0.5.0",
     lifespan=lifespan,
 )
 

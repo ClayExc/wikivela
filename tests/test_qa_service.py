@@ -90,6 +90,9 @@ def test_chat_persists_history_and_usage(tmp_path):
     assert response.usage.total_tokens == 12
     history = service.get_history(response.session_id)
     assert [message.role for message in history] == ["user", "assistant"]
+    quality = store.get_quality_stats()
+    assert quality.answers_total == 1
+    assert quality.citations_valid == 1
 
 
 def test_no_context_does_not_initialize_llm(tmp_path):
@@ -351,3 +354,28 @@ def test_stream_chat_yields_status_delta_done_and_persists(tmp_path):
     assert done["retrieval_debug"]["query"] == "流式问题"
     history = service.get_history(done["session_id"])
     assert [message.role for message in history] == ["user", "assistant"]
+
+
+def test_chat_removes_citation_that_has_no_matching_source(tmp_path):
+    store = MetadataStore(str(tmp_path / "metadata.db"))
+    store.initialize()
+    retriever = FakeRetriever(
+        [
+            Document(
+                page_content="只有一个来源",
+                metadata={"chunk_id": "only-1", "source": "only.txt"},
+            )
+        ]
+    )
+
+    def invalid_citation_llm():
+        return RunnableLambda(
+            lambda _: AIMessage(content="合法事实[1]，错误引用[4]。")
+        )
+
+    service = QAService(retriever, store, invalid_citation_llm)
+    response = service.chat(ChatRequest(query="测试引用"))
+
+    assert response.answer == "合法事实[1]，错误引用。"
+    history = service.get_history(response.session_id)
+    assert history[-1].content == "合法事实[1]，错误引用。"

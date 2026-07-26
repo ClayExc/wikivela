@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     rrf_k: int = Field(default=60, ge=1)
     dense_rrf_weight: float = Field(default=1.0, gt=0)
     sparse_rrf_weight: float = Field(default=1.0, gt=0)
+    context_compression_enabled: bool = True
+    context_dedup_threshold: float = Field(default=0.9, ge=0.5, le=1.0)
+    context_max_chunks_per_document: int = Field(default=2, ge=1)
     chunk_size: int = Field(default=512, ge=50)
     chunk_overlap: int = Field(default=50, ge=0)
 

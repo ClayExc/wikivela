@@ -3,8 +3,8 @@
 一个面向个人资料的中文 RAG 问答系统。当前版本具备可靠入库、混合检索、可解释
 排名、带来源问答、SQLite 持久化，以及本地可视化对话与文档管理工作台。
 
-> 当前版本：`0.4.0`。阶段 3 的流式交互、会话分页、检索缓存和运行指标已完成；
-> 阶段 4 已接入 Office 文档及表格结构保留，OCR 和高级检索仍按评估结果推进。
+> 当前版本：`0.5.0`。阶段 4 已深化到 Office 表格和上下文压缩；阶段 5 已加入
+> 引用质量审计、数据一致性检查及前端质量面板。
 
 ## 当前能力
 
@@ -16,6 +16,7 @@
 - Dense 距离、BM25/RRF/Reranker 分数、排名和阶段耗时统一追踪。
 - 支持按 `doc_id / file_type` 过滤，Dense 与 BM25 使用相同文档白名单。
 - 可选检索调试响应；不包含分块全文，默认关闭且不改变既有响应结构。
+- Prompt 上下文会移除近重复分块并优先覆盖不同文档，单文档资料不足时自动补足。
 - JSONL 黄金集、离线多模式对比、JSON/Markdown 报告和 Bad Case 输出。
 - 基于上下文的回答、来源文件/页码返回和 Token 用量统计。
 - SQLite 持久化文档、分块映射、会话与消息；重启自动恢复 BM25。
@@ -23,12 +24,14 @@
 - 后端会话标题、分页列表和重命名；浏览器只保存当前会话等轻量偏好。
 - 有 TTL/LRU 上限的检索结果缓存，上传、删除和索引重建时自动失效。
 - 运行指标接口与前端状态面板，展示延迟、失败、流式任务和缓存命中率。
+- 引用编号经过生成约束、流式过滤和最终校验，越界编号不会写入会话历史。
+- SQLite 持久化匿名质量特征，并提供引用覆盖率、有效率与知识库一致性检查。
 - 上传 MD5 去重、入库失败补偿回滚、文档删除同步清理向量与索引。
 - 不加载大模型即可完成应用启动、文档列表、统计和健康检查。
 - Next.js 本地工作台，支持资料多选、类型筛选、来源/检索详情和文档批量管理。
 
 当前不支持：扫描版 PDF OCR、旧版二进制 Office 格式（DOC/PPT/XLS）、
-语义/父子分块、HyDE、上下文压缩、用户权限、RAGAS 评估和生产部署。
+语义/父子分块、HyDE、用户权限、RAGAS 评估和生产部署。
 
 ## 架构概览
 
@@ -133,6 +136,9 @@ RERANK_CANDIDATE_K=20
 RRF_K=60
 DENSE_RRF_WEIGHT=1.0
 SPARSE_RRF_WEIGHT=1.0
+CONTEXT_COMPRESSION_ENABLED=true
+CONTEXT_DEDUP_THRESHOLD=0.9
+CONTEXT_MAX_CHUNKS_PER_DOCUMENT=2
 CACHE_ENABLED=true
 CACHE_TTL=3600
 CACHE_MAX_ENTRIES=256
@@ -200,6 +206,8 @@ npm run dev
 | `DELETE` | `/api/v1/chat/history/{session_id}` | 删除会话历史 |
 | `GET` | `/api/v1/kb/stats` | SQLite/Chroma 数量统计 |
 | `GET` | `/api/v1/kb/runtime-metrics` | 当前进程运行指标 |
+| `GET` | `/api/v1/kb/quality-stats` | 跨重启问答质量聚合 |
+| `GET` | `/api/v1/kb/integrity` | SQLite/Chroma/原文件一致性 |
 
 问答示例：
 
@@ -365,9 +373,9 @@ frontend/
 | Phase 1 | 完成 | 持久化 MVP、上传/检索/问答/删除闭环 |
 | Phase 2 | 完成 | 过滤、可解释排名、加权 RRF、黄金集与 Bad Case |
 | Phase 3 | 完成 | SSE、取消、会话分页/标题、检索缓存与失效 |
-| Phase 4 | 部分完成 | Office Loader 与表格保留已完成；OCR/高级检索待评估 |
-| Phase 5 | 部分完成 | 进程内运行指标已完成；RAGAS 与质量回归未开始 |
-| Phase 6 | 完成 | 工作台、流式状态、运行指标、来源解释与文档管理 |
+| Phase 4 | 部分完成 | Office、表格保留、近重复压缩和来源多样性；OCR/HyDE 待评估 |
+| Phase 5 | 部分完成 | 运行指标、引用质量审计和数据一致性；RAGAS 尚未接入 |
+| Phase 6 | 完成 | 独立滚动、流式状态、质量面板、来源解释与文档管理 |
 
 ## 工程约定
 

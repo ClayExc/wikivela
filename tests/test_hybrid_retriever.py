@@ -241,3 +241,49 @@ def test_retrieval_cache_reuses_results_and_index_change_invalidates(
         assert manager.calls == 2
     finally:
         retriever.close()
+
+
+def test_context_selection_removes_near_duplicates_and_promotes_other_docs():
+    candidates = [
+        RankedDocument(
+            document=Document(
+                page_content="RAG 系统包含文档解析、向量检索与答案生成。",
+                metadata={"chunk_id": "a-1", "doc_id": "doc-a"},
+            )
+        ),
+        RankedDocument(
+            document=Document(
+                page_content="RAG系统包含文档解析、向量检索与答案生成。",
+                metadata={"chunk_id": "a-duplicate", "doc_id": "doc-a"},
+            )
+        ),
+        RankedDocument(
+            document=Document(
+                page_content="另一章节介绍部署、监控和备份策略。",
+                metadata={"chunk_id": "a-2", "doc_id": "doc-a"},
+            )
+        ),
+        RankedDocument(
+            document=Document(
+                page_content="评估文档介绍召回率和引用有效率。",
+                metadata={"chunk_id": "b-1", "doc_id": "doc-b"},
+            )
+        ),
+    ]
+    retriever = HybridRetriever(lambda: FakeVectorStore([]))
+    retriever.final_top_k = 3
+    retriever.context_max_chunks_per_document = 1
+    retriever.context_dedup_threshold = 0.85
+    try:
+        selected, stats = retriever._select_context_candidates(candidates)
+    finally:
+        retriever.close()
+
+    assert [item.document.metadata["chunk_id"] for item in selected] == [
+        "a-1",
+        "b-1",
+        "a-2",
+    ]
+    assert stats.near_duplicates_removed == 1
+    assert stats.selected_candidates == 3
+    assert stats.distinct_documents == 2

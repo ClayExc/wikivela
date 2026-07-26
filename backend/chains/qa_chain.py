@@ -104,6 +104,7 @@ class QAChainManager:
 2. 如果上下文中没有答案，请明确说"根据现有资料无法回答这个问题"
 3. 回答要准确、简洁、有条理
 4. 引用关键信息时，在对应句子末尾标注来源编号，格式为[1][2]，编号和下方来源列表对应
+5. 当前只有 {source_count} 个来源，只能使用 [1] 到 [{source_count}]；严禁编造、越界或猜测来源编号
 
 上下文信息（编号从1开始）：
 {context}
@@ -124,6 +125,7 @@ class QAChainManager:
 回答规则：
 1. 只使用上下文中的信息回答，不要编造
 2. 引用关键信息时在句末标注来源编号[1][2]
+3. 当前只有 {source_count} 个来源，只能使用 [1] 到 [{source_count}]；严禁编造、越界或猜测来源编号
 
 上下文（编号从1开始）：
 {context}""",
@@ -213,12 +215,14 @@ class QAChainManager:
                 "input": input_text,
                 "chat_history": history,
                 "context": self._format_docs(documents),
+                "source_count": len(documents),
             }
         else:
             prompt = self._base_qa_prompt()
             inputs = {
                 "input": input_text,
                 "context": self._format_docs(documents),
+                "source_count": len(documents),
             }
 
         for message in (prompt | self._llm_factory()).stream(inputs):
@@ -246,6 +250,7 @@ class QAChainManager:
                 {
                     "input": inputs["input"],
                     "context": self._format_docs(docs),
+                    "source_count": len(docs),
                 },
             )
             return {
@@ -288,7 +293,11 @@ class QAChainManager:
 
             answer, usage = self._answer(
                 qa_prompt,
-                {**inputs, "context": self._format_docs(docs)},
+                {
+                    **inputs,
+                    "context": self._format_docs(docs),
+                    "source_count": len(docs),
+                },
             )
             return {
                 "input": inputs["input"],

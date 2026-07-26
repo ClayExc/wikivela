@@ -20,6 +20,7 @@ from langchain_core.documents import Document
 from core.exceptions import PersistenceError
 from models.chat import ChatMessage, SessionSummary
 from models.document import DocumentMeta, KnowledgeBaseStats
+from models.quality import QAQualityAudit, QAQualityStats
 from models.retrieval import ResolvedRetrievalFilter, RetrievalFilter
 
 
@@ -34,7 +35,7 @@ class StoredDocument:
 class MetadataStore:
     """负责知识库元数据和会话历史的 SQLite 仓储。"""
 
-    SCHEMA_VERSION = 2
+    SCHEMA_VERSION = 3
 
     def __init__(self, db_path: str):
         self.db_path = Path(db_path)
@@ -119,6 +120,34 @@ class MetadataStore:
 
                     CREATE INDEX IF NOT EXISTS idx_messages_session_id
                         ON messages(session_id, id);
+
+                    CREATE TABLE IF NOT EXISTS qa_audits (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        session_id TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        source_count INTEGER NOT NULL,
+                        citations_total INTEGER NOT NULL,
+                        citations_valid INTEGER NOT NULL,
+                        citations_invalid INTEGER NOT NULL,
+                        answer_char_count INTEGER NOT NULL,
+                        prompt_tokens INTEGER NOT NULL,
+                        completion_tokens INTEGER NOT NULL,
+                        total_tokens INTEGER NOT NULL,
+                        retrieval_ms REAL NOT NULL,
+                        elapsed_ms REAL NOT NULL,
+                        cache_hit INTEGER NOT NULL,
+                        retrieval_mode TEXT NOT NULL,
+                        context_candidates INTEGER NOT NULL,
+                        context_selected INTEGER NOT NULL,
+                        FOREIGN KEY(session_id) REFERENCES sessions(session_id)
+                            ON DELETE CASCADE
+                    );
+
+                    CREATE INDEX IF NOT EXISTS idx_qa_audits_created_at
+                        ON qa_audits(created_at);
+
+                    CREATE INDEX IF NOT EXISTS idx_qa_audits_session_id
+                        ON qa_audits(session_id);
                     """
                 )
                 # 旧数据库原地增加标题列，不重建 sessions/messages，也不影响历史
@@ -518,6 +547,149 @@ class MetadataStore:
                 )
         except sqlite3.DatabaseError as exc:
             raise PersistenceError(f"保存会话历史失败: {exc}") from exc
+
+    def record_qa_audit(self, audit: QAQualityAudit) -> None:
+        """保存不包含问答正文的质量特征。"""
+
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            with self._connection() as connection:
+                connection.execute(
+                    """
+                    INSERT INTO qa_audits (
+                        session_id, created_at, source_count,
+                        citations_total, citations_valid, citations_invalid,
+                        answer_char_count, prompt_tokens, completion_tokens,
+                        total_tokens, retrieval_ms, elapsed_ms, cache_hit,
+                        retrieval_mode, context_candidates, context_selected
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        audit.session_id,
+                        now,
+                        audit.source_count,
+                        audit.citations_total,
+                        audit.citations_valid,
+                        audit.citations_invalid,
+                        audit.answer_char_count,
+                        audit.prompt_tokens,
+                        audit.completion_tokens,
+                        audit.total_tokens,
+                        audit.retrieval_ms,
+                        audit.elapsed_ms,
+                        int(audit.cache_hit),
+                        audit.retrieval_mode,
+                        audit.context_candidates,
+                        audit.context_selected,
+                    ),
+                )
+        except sqlite3.DatabaseError as exc:
+            raise PersistenceError(f"保存问答质量审计失败: {exc}") from exc
+
+    def get_quality_stats(self) -> QAQualityStats:
+        """聚合质量审计；没有记录时返回稳定的零值结构。"""
+
+        try:
+            with self._connection() as connection:
+                row = connection.execute(
+                    """
+                    SELECT
+                        COUNT(*) AS answers_total,
+                        COALESCE(SUM(CASE WHEN source_count > 0 THEN 1 ELSE 0 END), 0)
+                            AS answers_with_sources,
+                        COALESCE(SUM(CASE WHEN citations_valid > 0 THEN 1 ELSE 0 END), 0)
+                            AS answers_with_valid_citations,
+                        COALESCE(SUM(
+                            CASE WHEN source_count > 0 AND citations_valid = 0
+                                 THEN 1 ELSE 0 END
+                        ), 0) AS answers_without_citations,
+                        COALESCE(SUM(citations_total), 0) AS citations_total,
+                        COALESCE(SUM(citations_valid), 0) AS citations_valid,
+                        COALESCE(SUM(citations_invalid), 0) AS citations_invalid,
+                        COALESCE(AVG(source_count), 0) AS average_source_count,
+                        COALESCE(AVG(retrieval_ms), 0) AS average_retrieval_ms,
+                        COALESCE(AVG(total_tokens), 0) AS average_total_tokens,
+                        MAX(created_at) AS latest_audit_at
+                    FROM qa_audits
+                    """
+                ).fetchone()
+        except sqlite3.DatabaseError as exc:
+            raise PersistenceError(f"读取问答质量统计失败: {exc}") from exc
+
+        citations_total = int(row["citations_total"])
+        citations_valid = int(row["citations_valid"])
+        answers_with_sources = int(row["answers_with_sources"])
+        answers_with_valid = int(row["answers_with_valid_citations"])
+        latest = row["latest_audit_at"]
+        return QAQualityStats(
+            answers_total=int(row["answers_total"]),
+            answers_with_sources=answers_with_sources,
+            answers_with_valid_citations=answers_with_valid,
+            answers_without_citations=int(row["answers_without_citations"]),
+            citations_total=citations_total,
+            citations_valid=citations_valid,
+            citations_invalid=int(row["citations_invalid"]),
+            citation_validity_rate=(
+                citations_valid / citations_total if citations_total else 1.0
+            ),
+            citation_coverage_rate=(
+                answers_with_valid / answers_with_sources
+                if answers_with_sources
+                else 0.0
+            ),
+            average_source_count=float(row["average_source_count"]),
+            average_retrieval_ms=float(row["average_retrieval_ms"]),
+            average_total_tokens=float(row["average_total_tokens"]),
+            latest_audit_at=(
+                datetime.fromisoformat(latest) if latest is not None else None
+            ),
+        )
+
+    def get_integrity_counts(self) -> dict[str, int]:
+        """读取 SQLite 状态并检查原始文件，供只读一致性接口使用。"""
+
+        try:
+            with self._connection() as connection:
+                status_rows = connection.execute(
+                    """
+                    SELECT status, COUNT(*) AS count
+                    FROM documents
+                    GROUP BY status
+                    """
+                ).fetchall()
+                sqlite_chunks = int(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM chunks"
+                    ).fetchone()[0]
+                )
+                orphan_chunks = int(
+                    connection.execute(
+                        """
+                        SELECT COUNT(*)
+                        FROM chunks c
+                        LEFT JOIN documents d ON d.doc_id = c.doc_id
+                        WHERE d.doc_id IS NULL
+                        """
+                    ).fetchone()[0]
+                )
+                file_rows = connection.execute(
+                    "SELECT save_path FROM documents"
+                ).fetchall()
+        except sqlite3.DatabaseError as exc:
+            raise PersistenceError(f"读取知识库一致性状态失败: {exc}") from exc
+
+        statuses = {str(row["status"]): int(row["count"]) for row in status_rows}
+        missing_files = sum(
+            1 for row in file_rows if not Path(str(row["save_path"])).exists()
+        )
+        return {
+            "ready_documents": statuses.get("ready", 0),
+            "processing_documents": statuses.get("processing", 0),
+            "failed_documents": statuses.get("failed", 0),
+            "sqlite_chunks": sqlite_chunks,
+            "orphan_chunks": orphan_chunks,
+            "missing_source_files": missing_files,
+        }
 
     def list_sessions(
         self,

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from langchain_core.documents import Document
 
 from models.document import DocumentMeta
+from models.quality import QAQualityAudit
 from models.retrieval import RetrievalFilter
 from storage.metadata_store import MetadataStore
 
@@ -130,6 +131,65 @@ def test_session_list_uses_first_question_title_and_supports_rename(tmp_path):
         item for item in renamed_sessions if item.session_id == "session-1"
     )
     assert renamed.title == "手动标题"
+
+
+def test_quality_audit_is_aggregated_and_cascades_with_session(tmp_path):
+    store = MetadataStore(str(tmp_path / "metadata.db"))
+    store.initialize()
+    store.append_exchange("session-1", "问题", "回答[1]")
+    store.record_qa_audit(
+        QAQualityAudit(
+            session_id="session-1",
+            source_count=2,
+            citations_total=2,
+            citations_valid=1,
+            citations_invalid=1,
+            answer_char_count=12,
+            prompt_tokens=20,
+            completion_tokens=8,
+            total_tokens=28,
+            retrieval_ms=15,
+            elapsed_ms=120,
+            cache_hit=False,
+            retrieval_mode="hybrid",
+            context_candidates=10,
+            context_selected=5,
+        )
+    )
+
+    stats = store.get_quality_stats()
+    assert stats.answers_total == 1
+    assert stats.answers_with_sources == 1
+    assert stats.answers_with_valid_citations == 1
+    assert stats.citation_validity_rate == 0.5
+    assert stats.citation_coverage_rate == 1.0
+    assert stats.average_total_tokens == 28
+
+    assert store.delete_session("session-1") is True
+    assert store.get_quality_stats().answers_total == 0
+
+
+def test_integrity_counts_find_missing_source_file(tmp_path):
+    store = MetadataStore(str(tmp_path / "metadata.db"))
+    store.initialize()
+    missing_path = tmp_path / "missing.txt"
+    assert store.create_document(_meta(), str(missing_path))
+    chunk = Document(
+        page_content="知识",
+        metadata={
+            "doc_id": "doc-1",
+            "chunk_id": "chunk-1",
+            "chunk_index": 0,
+        },
+    )
+    store.mark_document_ready("doc-1", [chunk], ["chunk-1"])
+
+    counts = store.get_integrity_counts()
+
+    assert counts["ready_documents"] == 1
+    assert counts["sqlite_chunks"] == 1
+    assert counts["orphan_chunks"] == 0
+    assert counts["missing_source_files"] == 1
 
 
 def test_resolve_document_ids_uses_and_between_filter_groups(tmp_path):
