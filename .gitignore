@@ -50,8 +50,13 @@ logs/
 
 # 本地黄金集、分块导出和评估报告可能包含用户文档内容。
 evaluation/*.local.jsonl
+evaluation/*.local.manifest.json
 evaluation/reports/*
 !evaluation/reports/.gitkeep
+
+# 本地知识库完整备份可能包含原始文档和会话数据库。
+data/backups/*
+!data/backups/.gitkeep
 
 # 缓存
 .cache/

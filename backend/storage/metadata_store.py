@@ -11,7 +11,7 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator, Optional, Sequence
 
@@ -20,7 +20,11 @@ from langchain_core.documents import Document
 from core.exceptions import PersistenceError
 from models.chat import ChatMessage, SessionSummary
 from models.document import DocumentMeta, KnowledgeBaseStats
-from models.quality import QAQualityAudit, QAQualityStats
+from models.quality import (
+    PersistentRuntimeStats,
+    QAQualityAudit,
+    QAQualityStats,
+)
 from models.retrieval import ResolvedRetrievalFilter, RetrievalFilter
 
 
@@ -35,7 +39,7 @@ class StoredDocument:
 class MetadataStore:
     """负责知识库元数据和会话历史的 SQLite 仓储。"""
 
-    SCHEMA_VERSION = 3
+    SCHEMA_VERSION = 5
 
     def __init__(self, db_path: str):
         self.db_path = Path(db_path)
@@ -139,6 +143,13 @@ class MetadataStore:
                         retrieval_mode TEXT NOT NULL,
                         context_candidates INTEGER NOT NULL,
                         context_selected INTEGER NOT NULL,
+                        llm_model TEXT NOT NULL DEFAULT '',
+                        query_intent TEXT NOT NULL DEFAULT 'factual',
+                        hyde_used INTEGER NOT NULL DEFAULT 0,
+                        input_cost_usd REAL NOT NULL DEFAULT 0,
+                        output_cost_usd REAL NOT NULL DEFAULT 0,
+                        estimated_cost_usd REAL NOT NULL DEFAULT 0,
+                        token_usage_estimated INTEGER NOT NULL DEFAULT 0,
                         FOREIGN KEY(session_id) REFERENCES sessions(session_id)
                             ON DELETE CASCADE
                     );
@@ -148,6 +159,14 @@ class MetadataStore:
 
                     CREATE INDEX IF NOT EXISTS idx_qa_audits_session_id
                         ON qa_audits(session_id);
+
+                    CREATE TABLE IF NOT EXISTS runtime_daily_metrics (
+                        bucket_date TEXT PRIMARY KEY,
+                        requests_total INTEGER NOT NULL DEFAULT 0,
+                        requests_failed INTEGER NOT NULL DEFAULT 0,
+                        request_elapsed_ms_total REAL NOT NULL DEFAULT 0,
+                        latest_request_at TEXT
+                    );
                     """
                 )
                 # 旧数据库原地增加标题列，不重建 sessions/messages，也不影响历史
@@ -162,6 +181,29 @@ class MetadataStore:
                     connection.execute(
                         "ALTER TABLE sessions ADD COLUMN title TEXT"
                     )
+
+                # 质量审计表采用可加列迁移，保留旧环境已经积累的匿名统计。
+                audit_columns = {
+                    str(row["name"])
+                    for row in connection.execute(
+                        "PRAGMA table_info(qa_audits)"
+                    ).fetchall()
+                }
+                audit_migrations = {
+                    "llm_model": "TEXT NOT NULL DEFAULT ''",
+                    "query_intent": "TEXT NOT NULL DEFAULT 'factual'",
+                    "hyde_used": "INTEGER NOT NULL DEFAULT 0",
+                    "input_cost_usd": "REAL NOT NULL DEFAULT 0",
+                    "output_cost_usd": "REAL NOT NULL DEFAULT 0",
+                    "estimated_cost_usd": "REAL NOT NULL DEFAULT 0",
+                    "token_usage_estimated": "INTEGER NOT NULL DEFAULT 0",
+                }
+                for column, definition in audit_migrations.items():
+                    if column not in audit_columns:
+                        connection.execute(
+                            f"ALTER TABLE qa_audits "
+                            f"ADD COLUMN {column} {definition}"
+                        )
                 connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
         except sqlite3.DatabaseError as exc:
             raise PersistenceError(f"初始化 SQLite 失败: {exc}") from exc
@@ -496,6 +538,60 @@ class MetadataStore:
         except sqlite3.DatabaseError as exc:
             raise PersistenceError(f"查询向量 ID 失败: {exc}") from exc
 
+    def list_index_records(self) -> tuple[list[Document], list[str]]:
+        """按稳定顺序返回重建 Chroma 所需的分块与真实 vector_id。"""
+
+        try:
+            with self._connection() as connection:
+                rows = connection.execute(
+                    """
+                    SELECT *
+                    FROM chunks
+                    ORDER BY doc_id, chunk_index
+                    """
+                ).fetchall()
+        except sqlite3.DatabaseError as exc:
+            raise PersistenceError(f"读取索引重建数据失败: {exc}") from exc
+
+        documents: list[Document] = []
+        vector_ids: list[str] = []
+        for row in rows:
+            metadata = json.loads(row["metadata_json"] or "{}")
+            metadata.update(
+                {
+                    "chunk_id": row["chunk_id"],
+                    "doc_id": row["doc_id"],
+                    "chunk_index": row["chunk_index"],
+                }
+            )
+            if row["page"] is not None:
+                metadata["page"] = row["page"]
+            documents.append(
+                Document(
+                    page_content=row["content"],
+                    metadata=metadata,
+                )
+            )
+            vector_ids.append(str(row["vector_id"]))
+        return documents, vector_ids
+
+    def backup_database(self, destination: str | Path) -> Path:
+        """使用 SQLite 在线备份 API 生成一致快照。"""
+
+        target = Path(destination)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            source_connection = sqlite3.connect(self.db_path, timeout=30)
+            target_connection = sqlite3.connect(target)
+            try:
+                source_connection.backup(target_connection)
+            finally:
+                target_connection.close()
+                source_connection.close()
+        except sqlite3.DatabaseError as exc:
+            raise PersistenceError(f"备份 SQLite 失败: {exc}") from exc
+        return target
+
     def delete_document(self, doc_id: str) -> bool:
         """删除文档及其分块映射，外键负责级联清理。"""
 
@@ -561,8 +657,14 @@ class MetadataStore:
                         citations_total, citations_valid, citations_invalid,
                         answer_char_count, prompt_tokens, completion_tokens,
                         total_tokens, retrieval_ms, elapsed_ms, cache_hit,
-                        retrieval_mode, context_candidates, context_selected
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        retrieval_mode, context_candidates, context_selected,
+                        llm_model, query_intent, hyde_used, input_cost_usd,
+                        output_cost_usd, estimated_cost_usd
+                        , token_usage_estimated
+                    ) VALUES (
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?
+                    )
                     """,
                     (
                         audit.session_id,
@@ -581,6 +683,13 @@ class MetadataStore:
                         audit.retrieval_mode,
                         audit.context_candidates,
                         audit.context_selected,
+                        audit.llm_model,
+                        audit.query_intent,
+                        int(audit.hyde_used),
+                        audit.input_cost_usd,
+                        audit.output_cost_usd,
+                        audit.estimated_cost_usd,
+                        int(audit.token_usage_estimated),
                     ),
                 )
         except sqlite3.DatabaseError as exc:
@@ -609,10 +718,27 @@ class MetadataStore:
                         COALESCE(AVG(source_count), 0) AS average_source_count,
                         COALESCE(AVG(retrieval_ms), 0) AS average_retrieval_ms,
                         COALESCE(AVG(total_tokens), 0) AS average_total_tokens,
+                        COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens_total,
+                        COALESCE(SUM(completion_tokens), 0)
+                            AS completion_tokens_total,
+                        COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                        COALESCE(SUM(estimated_cost_usd), 0)
+                            AS estimated_cost_usd,
+                        COALESCE(SUM(hyde_used), 0) AS hyde_queries_total,
+                        COALESCE(SUM(token_usage_estimated), 0)
+                            AS estimated_token_audits,
                         MAX(created_at) AS latest_audit_at
                     FROM qa_audits
                     """
                 ).fetchone()
+                intent_rows = connection.execute(
+                    """
+                    SELECT query_intent, COUNT(*) AS count
+                    FROM qa_audits
+                    GROUP BY query_intent
+                    ORDER BY query_intent
+                    """
+                ).fetchall()
         except sqlite3.DatabaseError as exc:
             raise PersistenceError(f"读取问答质量统计失败: {exc}") from exc
 
@@ -640,7 +766,232 @@ class MetadataStore:
             average_source_count=float(row["average_source_count"]),
             average_retrieval_ms=float(row["average_retrieval_ms"]),
             average_total_tokens=float(row["average_total_tokens"]),
+            prompt_tokens_total=int(row["prompt_tokens_total"]),
+            completion_tokens_total=int(row["completion_tokens_total"]),
+            total_tokens=int(row["total_tokens"]),
+            estimated_cost_usd=float(row["estimated_cost_usd"]),
+            hyde_queries_total=int(row["hyde_queries_total"]),
+            estimated_token_audits=int(row["estimated_token_audits"]),
+            intent_counts={
+                str(item["query_intent"]): int(item["count"])
+                for item in intent_rows
+            },
             latest_audit_at=(
+                datetime.fromisoformat(latest) if latest is not None else None
+            ),
+        )
+
+    def backfill_missing_token_usage(
+        self,
+        estimator,
+        *,
+        input_cost_per_million: float = 0,
+        output_cost_per_million: float = 0,
+        llm_model: str = "",
+    ) -> int:
+        """用会话问答文本回填历史零值 Token，并明确标记为估算数据。"""
+
+        updated = 0
+        try:
+            with self._connection() as connection:
+                session_rows = connection.execute(
+                    """
+                    SELECT DISTINCT session_id
+                    FROM qa_audits
+                    WHERE total_tokens = 0
+                    """
+                ).fetchall()
+                for session_row in session_rows:
+                    session_id = str(session_row["session_id"])
+                    audit_rows = connection.execute(
+                        """
+                        SELECT id, total_tokens
+                        FROM qa_audits
+                        WHERE session_id = ?
+                        ORDER BY id
+                        """,
+                        (session_id,),
+                    ).fetchall()
+                    message_rows = connection.execute(
+                        """
+                        SELECT role, content
+                        FROM messages
+                        WHERE session_id = ?
+                        ORDER BY id
+                        """,
+                        (session_id,),
+                    ).fetchall()
+                    exchanges: list[tuple[str, str]] = []
+                    pending_user: str | None = None
+                    for message in message_rows:
+                        if message["role"] == "user":
+                            pending_user = str(message["content"])
+                        elif pending_user is not None:
+                            exchanges.append(
+                                (pending_user, str(message["content"]))
+                            )
+                            pending_user = None
+
+                    # 旧审计和消息都按会话内生成顺序写入；数量不一致时只回填可
+                    # 一一对应的前 N 条，避免把某轮回答错误归属给另一轮。
+                    for audit_row, exchange in zip(
+                        audit_rows,
+                        exchanges,
+                        strict=False,
+                    ):
+                        if int(audit_row["total_tokens"]) > 0:
+                            continue
+                        prompt_tokens, completion_tokens = estimator(*exchange)
+                        total_tokens = prompt_tokens + completion_tokens
+                        input_cost = (
+                            prompt_tokens
+                            * input_cost_per_million
+                            / 1_000_000
+                        )
+                        output_cost = (
+                            completion_tokens
+                            * output_cost_per_million
+                            / 1_000_000
+                        )
+                        connection.execute(
+                            """
+                            UPDATE qa_audits
+                            SET prompt_tokens = ?,
+                                completion_tokens = ?,
+                                total_tokens = ?,
+                                input_cost_usd = ?,
+                                output_cost_usd = ?,
+                                estimated_cost_usd = ?,
+                                token_usage_estimated = 1,
+                                llm_model = CASE
+                                    WHEN llm_model = '' THEN ?
+                                    ELSE llm_model
+                                END
+                            WHERE id = ? AND total_tokens = 0
+                            """,
+                            (
+                                prompt_tokens,
+                                completion_tokens,
+                                total_tokens,
+                                input_cost,
+                                output_cost,
+                                input_cost + output_cost,
+                                llm_model,
+                                int(audit_row["id"]),
+                            ),
+                        )
+                        updated += 1
+        except sqlite3.DatabaseError as exc:
+            raise PersistenceError(f"回填历史 Token 失败: {exc}") from exc
+        return updated
+
+    def record_request_metric(
+        self,
+        status_code: int,
+        elapsed_ms: float,
+        retention_days: int,
+    ) -> None:
+        """按 UTC 日期聚合请求指标，多进程通过 SQLite UPSERT 安全累加。"""
+
+        now = datetime.now(timezone.utc)
+        bucket_date = now.date().isoformat()
+        cutoff = (now - timedelta(days=retention_days - 1)).date().isoformat()
+        failed = int(status_code >= 400)
+        try:
+            with self._connection() as connection:
+                connection.execute(
+                    """
+                    INSERT INTO runtime_daily_metrics (
+                        bucket_date, requests_total, requests_failed,
+                        request_elapsed_ms_total, latest_request_at
+                    ) VALUES (?, 1, ?, ?, ?)
+                    ON CONFLICT(bucket_date) DO UPDATE SET
+                        requests_total = requests_total + 1,
+                        requests_failed = requests_failed + excluded.requests_failed,
+                        request_elapsed_ms_total =
+                            request_elapsed_ms_total
+                            + excluded.request_elapsed_ms_total,
+                        latest_request_at = excluded.latest_request_at
+                    """,
+                    (
+                        bucket_date,
+                        failed,
+                        max(0.0, elapsed_ms),
+                        now.isoformat(),
+                    ),
+                )
+                connection.execute(
+                    "DELETE FROM runtime_daily_metrics WHERE bucket_date < ?",
+                    (cutoff,),
+                )
+        except sqlite3.DatabaseError as exc:
+            raise PersistenceError(f"保存运行指标失败: {exc}") from exc
+
+    def get_persistent_runtime_stats(
+        self,
+        retention_days: int,
+    ) -> PersistentRuntimeStats:
+        """汇总保留窗口内的跨进程请求、问答、Token 与成本。"""
+
+        cutoff = (
+            datetime.now(timezone.utc) - timedelta(days=retention_days - 1)
+        ).date().isoformat()
+        try:
+            with self._connection() as connection:
+                request_row = connection.execute(
+                    """
+                    SELECT
+                        COALESCE(SUM(requests_total), 0) AS requests_total,
+                        COALESCE(SUM(requests_failed), 0) AS requests_failed,
+                        COALESCE(SUM(request_elapsed_ms_total), 0)
+                            AS elapsed_total,
+                        MAX(latest_request_at) AS latest_request_at
+                    FROM runtime_daily_metrics
+                    WHERE bucket_date >= ?
+                    """,
+                    (cutoff,),
+                ).fetchone()
+                audit_row = connection.execute(
+                    """
+                    SELECT
+                        COUNT(*) AS chats_total,
+                        COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens_total,
+                        COALESCE(SUM(completion_tokens), 0)
+                            AS completion_tokens_total,
+                        COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                        COALESCE(SUM(estimated_cost_usd), 0)
+                            AS estimated_cost_usd
+                    FROM qa_audits
+                    WHERE substr(created_at, 1, 10) >= ?
+                    """,
+                    (cutoff,),
+                ).fetchone()
+        except sqlite3.DatabaseError as exc:
+            raise PersistenceError(f"读取跨进程运行指标失败: {exc}") from exc
+
+        requests_total = int(request_row["requests_total"])
+        requests_failed = int(request_row["requests_failed"])
+        latest = request_row["latest_request_at"]
+        return PersistentRuntimeStats(
+            retention_days=retention_days,
+            requests_total=requests_total,
+            requests_failed=requests_failed,
+            request_failure_rate=(
+                requests_failed / requests_total if requests_total else 0.0
+            ),
+            average_request_ms=(
+                float(request_row["elapsed_total"]) / requests_total
+                if requests_total
+                else 0.0
+            ),
+            chats_total=int(audit_row["chats_total"]),
+            prompt_tokens_total=int(audit_row["prompt_tokens_total"]),
+            completion_tokens_total=int(
+                audit_row["completion_tokens_total"]
+            ),
+            total_tokens=int(audit_row["total_tokens"]),
+            estimated_cost_usd=float(audit_row["estimated_cost_usd"]),
+            latest_request_at=(
                 datetime.fromisoformat(latest) if latest is not None else None
             ),
         )

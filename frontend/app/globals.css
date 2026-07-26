@@ -1504,6 +1504,17 @@ a {
   font-size: 14px;
 }
 
+.token-estimate-note {
+  margin: 9px 0 0;
+  padding: 9px 11px;
+  border: 1px solid rgba(176, 118, 39, 0.2);
+  border-radius: 10px;
+  color: #78531e;
+  background: rgba(255, 245, 225, 0.78);
+  font-size: 10px;
+  line-height: 1.55;
+}
+
 .integrity-card {
   display: grid;
   grid-template-columns: 10px minmax(0, 1fr);
@@ -1546,7 +1557,7 @@ a {
   line-height: 1.45;
 }
 
-/* Document management */
+/* 文档管理页 */
 .documents-shell {
   width: min(1440px, 100%);
   height: calc(100dvh - 68px);

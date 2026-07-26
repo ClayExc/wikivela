@@ -6,9 +6,11 @@ Chroma。所有重量级依赖都在首次使用时初始化。
 
 from functools import lru_cache
 
+from cache.redis_coordinator import RedisCoordinator
 from core.llm import get_llm, get_embeddings
 from core.config import settings
 from document_processor.processor import DocumentProcessor
+from document_processor.splitters import SemanticParentChildSplitter
 from retriever.hybrid_retriever import HybridRetriever
 from services.document_service import DocumentService
 from services.qa_service import QAService
@@ -25,6 +27,10 @@ def get_metadata_store() -> MetadataStore:
 
 @lru_cache(maxsize=1)
 def get_document_processor() -> DocumentProcessor:
+    if settings.semantic_chunking_enabled:
+        return DocumentProcessor(
+            SemanticParentChildSplitter(get_embeddings)
+        )
     return DocumentProcessor()
 
 
@@ -34,11 +40,23 @@ def get_vector_store() -> VectorStoreManager:
 
 
 @lru_cache(maxsize=1)
+def get_redis_coordinator() -> RedisCoordinator:
+    """创建 Redis（远程字典服务器）协调器；连接在首次操作时延迟建立。"""
+
+    return RedisCoordinator()
+
+
+@lru_cache(maxsize=1)
 def get_hybrid_retriever() -> HybridRetriever:
     """从 SQLite 恢复全部分块，保证重启后 BM25 与 Chroma 语料一致。"""
 
-    retriever = HybridRetriever(get_vector_store)
-    retriever.build_index(get_metadata_store().list_chunks())
+    metadata_store = get_metadata_store()
+    retriever = HybridRetriever(
+        get_vector_store,
+        redis_coordinator=get_redis_coordinator(),
+        corpus_loader=metadata_store.list_chunks,
+    )
+    retriever.build_index(metadata_store.list_chunks())
     return retriever
 
 
@@ -49,6 +67,7 @@ def get_document_service() -> DocumentService:
         vector_store=get_vector_store(),
         retriever=get_hybrid_retriever(),
         metadata_store=get_metadata_store(),
+        redis_coordinator=get_redis_coordinator(),
     )
 
 
@@ -58,6 +77,7 @@ def get_qa_service() -> QAService:
         retriever=get_hybrid_retriever(),
         metadata_store=get_metadata_store(),
         llm_factory=get_llm,
+        redis_coordinator=get_redis_coordinator(),
     )
 
 
@@ -70,3 +90,4 @@ def clear_dependency_caches() -> None:
     get_vector_store.cache_clear()
     get_document_processor.cache_clear()
     get_metadata_store.cache_clear()
+    get_redis_coordinator.cache_clear()

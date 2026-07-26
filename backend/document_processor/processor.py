@@ -33,7 +33,7 @@ class DocumentProcessor:
         documents = loader.load(file_path, filename)
         if not documents:
             detail = (
-                "；扫描版 PDF 需要后续 OCR 能力"
+                "；如果是扫描版 PDF，请安装可选 OCR 依赖并设置 OCR_ENABLED=true"
                 if file_ext == "pdf"
                 else ""
             )

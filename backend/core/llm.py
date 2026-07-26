@@ -48,6 +48,8 @@ def get_llm() -> BaseChatModel:
         temperature=settings.llm_temperature,
         timeout=settings.llm_timeout,
         max_retries=2,
+        # 自定义 OpenAI 兼容网关默认不会开启流式 usage，需要显式请求。
+        stream_usage=True,
     )
 
 

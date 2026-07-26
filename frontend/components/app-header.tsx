@@ -20,7 +20,9 @@ import Link from "next/link";
 import {
   getRuntimeMetrics,
   getQualityStats,
+  getOperationalStats,
   getKnowledgeBaseIntegrity,
+  getInfrastructureStats,
   type KnowledgeBaseStats,
 } from "@/lib/api";
 
@@ -54,9 +56,21 @@ export function AppHeader({
     queryFn: getKnowledgeBaseIntegrity,
     refetchInterval: 30_000,
   });
+  const operationalQuery = useQuery({
+    queryKey: ["operational-stats"],
+    queryFn: getOperationalStats,
+    refetchInterval: 30_000,
+  });
+  const infrastructureQuery = useQuery({
+    queryKey: ["infrastructure-stats"],
+    queryFn: getInfrastructureStats,
+    refetchInterval: 10_000,
+  });
   const metrics = metricsQuery.data;
   const quality = qualityQuery.data;
   const integrity = integrityQuery.data;
+  const operational = operationalQuery.data;
+  const infrastructure = infrastructureQuery.data;
 
   function formatDuration(seconds: number) {
     if (seconds < 60) return `${Math.round(seconds)} 秒`;
@@ -122,7 +136,7 @@ export function AppHeader({
             <Dialog.Content className="dialog-content metrics-dialog">
               <div className="dialog-head">
                 <div>
-                  <p className="eyebrow">Runtime metrics</p>
+                  <p className="eyebrow">运行指标</p>
                   <Dialog.Title>本机运行状态</Dialog.Title>
                 </div>
                 <Dialog.Close className="icon-button" aria-label="关闭运行状态">
@@ -223,6 +237,48 @@ export function AppHeader({
                     </div>
                   </div>
                   <div className="metrics-subheading">
+                    <span>
+                      跨重启累计
+                      {operational
+                        ? `（最近 ${operational.retention_days} 天）`
+                        : ""}
+                    </span>
+                    <small>SQLite 多进程聚合</small>
+                  </div>
+                  <div className="quality-grid">
+                    <div>
+                      <small>累计请求</small>
+                      <strong>{operational?.requests_total ?? "—"}</strong>
+                    </div>
+                    <div>
+                      <small>请求失败率</small>
+                      <strong>
+                        {operational
+                          ? `${(
+                              operational.request_failure_rate * 100
+                            ).toFixed(1)}%`
+                          : "—"}
+                      </strong>
+                    </div>
+                    <div>
+                      <small>
+                        累计 Token
+                        {quality?.estimated_token_audits ? "（含估算）" : ""}
+                      </small>
+                      <strong>
+                        {operational?.total_tokens.toLocaleString() ?? "—"}
+                      </strong>
+                    </div>
+                    <div>
+                      <small>估算成本</small>
+                      <strong>
+                        {operational
+                          ? `$${operational.estimated_cost_usd.toFixed(4)}`
+                          : "—"}
+                      </strong>
+                    </div>
+                  </div>
+                  <div className="metrics-subheading">
                     <span>持久化质量审计</span>
                     <small>
                       {quality?.answers_total ?? 0} 次已完成问答
@@ -252,10 +308,48 @@ export function AppHeader({
                       </strong>
                     </div>
                     <div>
-                      <small>平均 Token</small>
+                      <small>
+                        平均 Token
+                        {quality?.estimated_token_audits ? "（含估算）" : ""}
+                      </small>
                       <strong>
                         {quality?.average_total_tokens.toFixed(0) ?? "—"}
                       </strong>
+                    </div>
+                  </div>
+                  {quality?.estimated_token_audits ? (
+                    <p className="token-estimate-note">
+                      其中 {quality.estimated_token_audits} 次问答由本地分词器估算
+                      Token；新请求会优先采用模型网关返回的精确用量。
+                    </p>
+                  ) : null}
+                  <div className="metrics-subheading">
+                    <span>高性能 / 高并发 / 高可用</span>
+                    <small>Redis 协调与 Worker 保护</small>
+                  </div>
+                  <div
+                    className={
+                      infrastructure?.redis.available
+                        ? "integrity-card is-healthy"
+                        : "integrity-card is-warning"
+                    }
+                  >
+                    <span className="health-dot" />
+                    <div>
+                      <strong>
+                        {infrastructure
+                          ? infrastructure.redis.available
+                            ? `Redis ${infrastructure.redis.mode} 已连接`
+                            : infrastructure.redis.enabled
+                              ? "Redis 不可用，服务已安全降级"
+                              : "Redis 未启用"
+                          : "正在检查 Redis 与 Worker"}
+                      </strong>
+                      <small>
+                        {infrastructure
+                          ? `${infrastructure.worker_id} · ${infrastructure.configured_workers} Worker · 问答并发 ${infrastructure.local_chat_limit}/进程、${infrastructure.global_chat_limit}/全局 · 缓存命中 ${infrastructure.redis_operations.cache_hits ?? 0} 次`
+                          : "读取基础设施状态"}
+                      </small>
                     </div>
                   </div>
                   <div
@@ -284,8 +378,9 @@ export function AppHeader({
                     </div>
                   </div>
                   <p className="metrics-note">
-                    指标为当前本机进程的聚合数据，服务重启后会清零；不包含问题、
-                    文档内容或会话标识。质量审计只保存数值特征，可跨重启统计。
+                    当前进程指标用于实时排障；累计指标与质量审计仅保存数值特征，
+                    不包含问题、文档内容或会话标识。Redis 故障默认降级为进程内
+                    能力；成本需要在后端配置模型单价，未配置时显示为 $0。
                   </p>
                 </>
               ) : (

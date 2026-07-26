@@ -3,6 +3,7 @@
 import pytest
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage
+from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.runnables import RunnableLambda
 from loguru import logger
 
@@ -93,6 +94,35 @@ def test_chat_persists_history_and_usage(tmp_path):
     quality = store.get_quality_stats()
     assert quality.answers_total == 1
     assert quality.citations_valid == 1
+
+
+def test_history_rewrite_and_answer_usage_are_aggregated(tmp_path):
+    store = MetadataStore(str(tmp_path / "metadata.db"))
+    store.initialize()
+    store.append_exchange("session-usage", "上一轮问题", "上一轮回答")
+    retriever = FakeRetriever(
+        [
+            Document(
+                page_content="测试资料正文",
+                metadata={"source": "guide.txt", "page": 1},
+            )
+        ]
+    )
+    model = FakeListChatModel(
+        responses=["改写后的独立问题", "这是本轮回答[1]"]
+    )
+    service = QAService(retriever, store, lambda: model)
+
+    response = service.chat(
+        ChatRequest(
+            query="那它有什么作用？",
+            session_id="session-usage",
+        )
+    )
+
+    assert retriever.queries[-1] == "改写后的独立问题"
+    assert response.usage.total_tokens > 0
+    assert response.usage.estimated is True
 
 
 def test_no_context_does_not_initialize_llm(tmp_path):
@@ -351,6 +381,8 @@ def test_stream_chat_yields_status_delta_done_and_persists(tmp_path):
     assert "".join(deltas) == "这是模拟回答[1]"
     done = next(event["data"] for event in events if event["event"] == "done")
     assert done["answer"] == "这是模拟回答[1]"
+    assert done["usage"]["total_tokens"] == 12
+    assert done["usage"]["estimated"] is False
     assert done["retrieval_debug"]["query"] == "流式问题"
     history = service.get_history(done["session_id"])
     assert [message.role for message in history] == ["user", "assistant"]

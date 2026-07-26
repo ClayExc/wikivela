@@ -1,16 +1,16 @@
 # Personal Knowledge Base QA System — Architecture
 
-> 文档版本：0.6
+> 文档版本：0.7
 >
-> 对应应用版本：0.5.0
+> 对应应用版本：0.7.0
 >
-> 最后更新：2026-07-25
+> 最后更新：2026-07-26
 
 本文描述当前已经实现的架构，并把后续设计明确标为路线图，避免把规划误认为现状。
 
 ## 1. 目标与边界
 
-系统面向单机/单租户的个人知识库，核心目标是：
+系统面向单主机、多 Worker、单租户的个人知识库，核心目标是：
 
 1. 将 PDF、TXT、Markdown 和现代 Office 文档解析、分块并可靠写入知识库。
 2. 通过稠密向量和 BM25 混合检索回答问题。
@@ -20,15 +20,17 @@
 6. 让检索质量可过滤、可解释、可离线度量。
 7. 用本地 Web 工作台降低资料选择、来源核查和文档维护成本。
 8. 通过 SSE、缓存和运行指标改善等待体验与本地排障效率。
+9. 用 Redis 协调缓存、文档变更和全局并发，并在故障时安全降级。
+10. 用存活/就绪探针、多 Worker 与 Sentinel 编排降低单进程/单 Redis 故障影响。
 
 当前明确不包含：
 
 - 用户、租户、权限和配额。
-- OCR 及图片/音频等多模态检索。
+- 图片/音频等多模态检索（扫描 PDF OCR 已实现）。
 - 旧版 DOC/PPT/XLS，以及带宏或加密 Office 文档。
-- 多进程共享缓存和分布式可观测平台。
-- 分布式任务队列、水平扩容和高可用部署。
-- RAGAS 自动评估与生产级前端部署。
+- 跨主机共享 SQLite、本地 Chroma 和原文件的数据面高可用。
+- 分布式任务队列、鉴权/限额和托管式可观测平台。
+- 在线 RAGAS 自动评估与生产级前端部署。
 
 ## 2. 系统上下文
 
@@ -44,11 +46,13 @@ flowchart TD
     Services --> Chains[问答链]
     Services --> SQLite[(SQLite)]
     Services --> Files[(原始文件)]
+    Services --> Redis[(Redis)]
     Processor --> Chroma[(ChromaDB)]
     Retrieval --> Chroma
     Retrieval --> BM25[内存 BM25]
     Chains --> LLM[OpenAI 兼容 LLM]
     SQLite -->|启动恢复| BM25
+    Redis -->|两级缓存 / 版本 / 锁 / 并发令牌| Retrieval
 ```
 
 ### 存储职责
@@ -59,8 +63,11 @@ flowchart TD
 | ChromaDB | Embedding 向量和检索元数据 | 可从原文件重新入库 |
 | 文件系统 | 用户上传的原始文件 | 否 |
 | 内存 BM25 | 稀疏检索索引 | 是，从 SQLite chunks 重建 |
+| Redis | 检索缓存、语料版本、锁、全局并发令牌 | 是，可安全丢弃 |
 
 SQLite 是业务元数据的 Source of Truth。Chroma 不承担文档列表和会话管理。
+Redis 只协调可重建状态，断连时默认 fail-open（失败开放）并进入短时熔断；配置为
+required 且 fail-open=false 时才阻断就绪状态和业务请求。
 
 ## 3. 分层与依赖方向
 
@@ -99,11 +106,14 @@ Storage + Model Providers
 - 会话列表和标题来自后端 SQLite；浏览器只保存当前会话、轻量回退索引和待带入文档 ID。
 - “全部资料”不发送 `filters`，指定范围只使用文档列表接口返回的真实 `doc_id`。
 - 页头运行状态面板每 10 秒刷新聚合指标，不展示问题、文档内容或会话 ID。
+- 基础设施区域同步展示 Redis 拓扑/降级状态、Worker ID、本机/全局并发上限；
+  Token 估算记录会与精确 usage 区分。
 
 ### Service 层
 
-`DocumentService` 协调文件、解析、Chroma、SQLite 和 BM25；`QAService` 协调历史、
-Retriever、QA Chain 和消息持久化。
+`DocumentService` 协调文件、解析、Chroma、SQLite、BM25 和文档分布式锁；
+`QAService` 协调历史、Retriever、QA Chain、消息持久化和两级并发保护。
+`RedisCoordinator` 统一封装 Standalone、Sentinel、Cluster、连接池、熔断与降级。
 
 Service 通过构造器依赖具体组件。`core/deps.py` 负责生产环境单例，测试可直接注入
 Fake，避免导入真实模型。
@@ -141,6 +151,13 @@ chunk_index  文档内顺序
 - `StructureAwareSplitter` 为默认入口。
 - 普通文本委托 `RecursiveChineseSplitter`，优先级为段落 → 换行 → 中文标点 → 字符。
 - Markdown 表格只在完整行之间切分，超长表格的后续块重复表头。
+- `SemanticParentChildSplitter` 可选复用 BGE-M3 句向量寻找语义边界。小型子块参与
+  检索，元数据保留稳定 `parent_id` 与受长度限制的父级正文；命中后可去重并扩展
+  父级上下文。
+
+PDF 先读取文本层。启用 OCR 后，低于字符阈值的页面由 PyMuPDF 渲染，再交给
+RapidOCR 在本机 CPU 识别；可搜索 PDF 不会重复 OCR。OCR 依赖延迟导入，默认路径
+不会加载识别模型。
 
 ### Retrieval 层
 
@@ -164,11 +181,12 @@ flowchart LR
 - RRF 优先用 `chunk_id` 去重，历史数据回退到内容 SHA-256。
 - Dense 保留距离，BM25/RRF/Reranker 保留分数和各自排名。
 - 文档/类型过滤先由 SQLite 解析为 doc_id 白名单，再同时作用于两路召回。
-- Reranker 默认关闭，避免不可见的首次加载延迟。
+- Reranker 是否启用由环境配置决定；当前全功能模板开启。
 - 启用 Reranker 时只处理融合 Top 20，最终返回 Top 5。
 - 服务启动只恢复 BM25，不加载 Embedding 或 Reranker。
-- 查询、模式、过滤白名单、检索参数和语料版本共同组成缓存键。
-- 缓存采用进程内 TTL + 有限 LRU；上传、删除或 BM25 重建会提升版本并清空缓存。
+- 查询、模式、过滤白名单、检索参数和 Redis 语料版本共同组成缓存键。
+- 一级缓存采用进程内 TTL + 有限 LRU，二级缓存写入 Redis；上传/删除原子提升
+  语料版本，其他 Worker 在下次检索前从 SQLite 重建 BM25。
 - Prompt 前使用字符 n-gram 去除高度重叠分块，并优先选择不同 doc_id；若知识库
   只有单篇长文档，再按原排名补足，避免为了多样性损失上下文。
 
@@ -177,10 +195,17 @@ flowchart LR
 QA Chain 包含：
 
 1. 有历史时将最新问题改写为独立问题。
-2. 调用 HybridRetriever。
-3. 无上下文时直接返回固定答案，不调用 LLM。
-4. 将分块按稳定编号写入 Prompt。
-5. 调用 ChatModel，解析答案和 Token usage。
+2. 用确定性规则识别事实、总结、比较、推理或日常对话意图。
+3. 显式启用时生成 HyDE（假设文档嵌入）补充文本，与原问题一起检索。
+4. 调用 HybridRetriever。
+5. 无上下文时直接返回固定答案，不调用回答 LLM。
+6. 将分块按稳定编号写入 Prompt。
+7. 调用 ChatModel，解析答案和 Token usage。
+8. 自定义网关流式调用显式请求 usage；网关缺失时按实际问题、历史、上下文和回答
+   进行本地估算并标记 `estimated=true`，服务启动时回填历史零值审计。
+
+查询规划只在调试响应中公开意图、是否改写和是否使用 HyDE；假设正文不会返回前端。
+HyDE 失败会退回原查询，默认关闭且不会改变已验收链路。
 
 引用仍是“检索分块编号 + 来源列表”，但生成 Prompt 会声明合法编号上限，流式和
 非流式出口都会移除越界数字引用。该校验保证编号存在，不等价于句子级事实对齐。
@@ -191,8 +216,9 @@ QA Chain 包含：
 
 ```text
 MetadataStore       启动初始化 schema
+RedisCoordinator    启动探测，客户端和连接池延迟创建
 HybridRetriever     启动从 SQLite 恢复 BM25
-RetrievalCache      首次检索写入，语料变化时清空
+RetrievalCache      首次检索写入进程 LRU 与 Redis，语料变化时按版本失效
 DocumentProcessor   首次依赖时创建，轻量
 VectorStoreManager  轻量创建
 Embedding           首次向量操作时加载
@@ -282,7 +308,7 @@ erDiagram
 - WAL journal
 - 文档 MD5 条件唯一索引
 - chunk 的 doc_id 索引
-- `user_version=3`；旧库启动时幂等增加 `sessions.title` 和 `qa_audits`
+- `user_version=5`；旧库启动时幂等增加会话标题、质量/成本与 Token 估算标记
 - message 的 session_id/id 组合索引
 
 时间统一以带时区的 UTC ISO-8601 保存。
@@ -302,6 +328,8 @@ erDiagram
 - `RetrievalDebug`
 - `FilterNotice`
 - `ResolvedRetrievalFilter`（内部过滤解析结果）
+- `RedisHealth`
+- `InfrastructureStats`
 
 ## 6. 核心流程
 
@@ -317,9 +345,11 @@ sequenceDiagram
     participant V as Chroma
     participant D as SQLite
     participant B as BM25
+    participant R as Redis
 
     C->>A: multipart upload
     A->>S: UploadFile.file
+    S->>R: 获取同名上传锁
     S->>F: 分块写入 + 大小限制 + MD5
     S->>D: MD5 去重
     S->>D: INSERT processing
@@ -328,6 +358,7 @@ sequenceDiagram
     S->>V: add_documents(ids=chunk_ids)
     S->>D: chunks + status=ready
     S->>B: rebuild
+    S->>R: 提升语料版本
     S-->>A: DocumentMeta
     A-->>C: 统一响应
 ```
@@ -355,11 +386,14 @@ sequenceDiagram
 3. 显式过滤最终为空时返回参数错误，禁止扩大到全库。
 4. 从 SQLite 读取最近 `max_history_turns * 2` 条消息。
 5. 有历史时调用 LLM 改写问题。
-6. 并行执行 Chroma/BM25 统一白名单检索并加权 RRF 融合。
-7. 可选对候选池执行 Rerank。
-8. 无上下文直接返回固定答案；有上下文则调用 LLM，解析 usage 和来源。
-9. 按需返回不含分块全文的检索调试数据，调试条件使用实际生效范围。
-10. 成功后原子写入 user/assistant 两条消息。
+6. 获取本 Worker 信号量与 Redis 全局并发令牌。
+7. 检查 Redis 语料版本，必要时从 SQLite 重建 BM25。
+8. 依次查询进程 LRU、Redis 二级缓存；未命中时并行执行 Chroma/BM25 统一
+   白名单检索并加权 RRF 融合。
+9. 可选对候选池执行 Rerank。
+10. 无上下文直接返回固定答案；有上下文则调用 LLM，解析/补全 usage 和来源。
+11. 按需返回不含分块全文的检索调试数据，调试条件使用实际生效范围。
+12. 成功后原子写入 user/assistant 两条消息，并释放并发令牌。
 
 ## 7. API 与错误语义
 
@@ -379,7 +413,11 @@ sequenceDiagram
 | GET | `/api/v1/kb/stats` | 已实现 |
 | GET | `/api/v1/kb/runtime-metrics` | 已实现，进程内聚合指标 |
 | GET | `/api/v1/kb/quality-stats` | 已实现，匿名质量聚合 |
+| GET | `/api/v1/kb/operational-stats` | 已实现，跨重启请求/Token/成本 |
+| GET | `/api/v1/kb/infrastructure` | 已实现，Redis/Worker/并发状态 |
 | GET | `/api/v1/kb/integrity` | 已实现，只读一致性检查 |
+| GET | `/health/live` | 已实现，存活探针 |
+| GET | `/health/ready` | 已实现，就绪探针 |
 | POST | `/api/v1/document/{doc_id}/reindex` | 规划中 |
 | POST | `/api/v1/evaluate/run` | 规划中 |
 
@@ -406,6 +444,8 @@ HTTP 状态和业务错误码同时保留：
 | LLM 网关失败 | 502 | 50001 |
 | 向量/SQLite 异常 | 500 | 50002/50004 |
 | Embedding/Reranker 加载失败 | 503 | 50005 |
+| Redis 等必需基础设施不可用 | 503 | 50301 |
+| 本机或全局问答并发已满 | 503 | 50302 |
 
 响应头和响应体使用同一个 Trace ID。未知异常不会把内部错误细节返回客户端。
 
@@ -420,15 +460,49 @@ HTTP 状态和业务错误码同时保留：
 - FastAPI 路由是 async，所有同步重任务通过 Starlette 线程池运行。
 - 稠密和 BM25 检索使用独立双线程并行召回。
 - SQLite 每次操作使用短连接、WAL 和 30 秒 busy timeout。
+- `run_production.py` 按配置启动多个 Uvicorn Worker，并设置连接并发上限、backlog、
+  Keep-Alive 和优雅关闭时间。
+- Redis 使用连接池；不可用时进入短时熔断，默认降级到进程内能力，避免每个请求
+  重复等待连接超时。
+- 问答先获取每 Worker `BoundedSemaphore`，再获取 Redis ZSET（有序集合）原子
+  全局令牌；等待超时返回 503，SSE 断连通过生成器 `finally` 自动释放。
+- 上传按文件名哈希、删除按 doc_id 获取 Redis 锁，避免不同 Worker 重复修改资源。
 - BM25 重建期间通过 `RLock` 保护文档快照。
 - 上传按 1 MiB 块写入，超出上限立即终止。
 - 模型采用延迟加载，首个向量请求和首个精排请求仍有冷启动成本。
 - Reranker 候选池默认限制为 20，避免 CPU 对全部融合结果精排。
 - SSE 的同步 LLM 生成器逐次在线程池取值；客户端断开时关闭生成器并记录取消。
-- 运行指标使用有限 1000 条延迟窗口计算平均值和 P95，服务重启后清零。
+- 实时指标使用有限 1000 条延迟窗口计算平均值和 P95，服务重启后清零。
+- 请求数与耗时按 UTC 日期 UPSERT 到 SQLite，可被多个进程安全累计并按配置保留。
+- 问答审计保存 Token、查询意图、HyDE 标记及按配置单价估算的成本，不保存正文。
+- `/metrics` 输出 Prometheus 0.0.4 文本，前端运行面板同时显示实时和跨重启指标。
 
-当前版本仍以单进程为目标。多 worker 会拥有多个 BM25 副本，文档更新无法主动广播；
-进入水平扩容前需要引入索引版本/事件通知或把稀疏检索迁移到独立服务。
+多 Worker 各自保留 BM25 与一级 LRU；Redis 语料版本使文档变更在下一次查询前同步，
+二级缓存则跨进程复用候选。SQLite/本地 Chroma/原文件仍绑定单主机，所以这不是跨
+主机数据面高可用；真正水平扩容需迁移权威元数据、对象和向量存储。
+
+### 当前三高拓扑与故障语义
+
+```mermaid
+flowchart LR
+    C[客户端] --> U[Uvicorn 多 Worker 监听端口]
+    U --> W1[Worker 1]
+    U --> W2[Worker 2]
+    W1 --> D[(SQLite / Chroma / 原文件)]
+    W2 --> D
+    W1 --> S[Redis Sentinel / Standalone]
+    W2 --> S
+    S --> RC[(Redis 缓存与协调状态)]
+```
+
+- 高性能：Dense/BM25 并行、两级检索缓存、连接池、候选裁剪和上下文压缩。
+- 高并发：Uvicorn 多 Worker、HTTP backlog/并发上限、单 Worker 信号量和 Redis
+  全局令牌组成四层背压。
+- 高可用：Worker 异常由 Uvicorn 进程管理器隔离；Redis 可用 Sentinel 自动发现
+  新主节点，不可用时按策略降级或阻断；`/health/live` 只判断进程存活，
+  `/health/ready` 同时校验 SQLite、Chroma 数量一致性和必需 Redis。
+- Redis 中没有不可重建业务数据；它恢复后缓存自然重新填充，语料版本从 1 开始
+  原子递增。
 
 ## 9. 测试策略
 
@@ -441,10 +515,14 @@ HTTP 状态和业务错误码同时保留：
 - QAService：来源、usage、会话持久化、无上下文不加载 LLM。
 - SSE：事件契约、增量答案和完成后持久化。
 - Office：DOCX/PPTX/XLSX 元数据、表格 Markdown 与完整行切分。
+- PDF/OCR：扫描页回退与关闭时零初始化。
+- Semantic splitting：语义边界、父子元数据和父级上下文去重扩展。
+- Query planning：意图规则、HyDE 开关和调试信息隔离。
 - Response：Trace ID 一致性。
 - VectorStore：模型异常透传、删除回滚不加载 Embedding。
 - Retrieval：过滤一致性、分数/排名、加权 RRF、精排候选裁剪。
 - Evaluator：HitRate/Recall/MRR/nDCG、延迟与 Bad Case 报告。
+- Operations：评估集内容哈希、跨重启指标、Prometheus 和备份路径安全。
 - Filter resolution：无效 ID 降级、有效交集、显式空范围和 LLM 前置短路。
 - Frontend：请求范围构造、过滤提示、双路由 SSR 和生产构建。
 
@@ -469,7 +547,8 @@ backend/
 │   ├── document.py
 │   └── knowledge_base.py
 ├── chains/
-│   └── qa_chain.py
+│   ├── qa_chain.py
+│   └── query_planner.py
 ├── core/
 │   ├── config.py
 │   ├── deps.py
@@ -477,13 +556,17 @@ backend/
 │   ├── llm.py
 │   ├── logger.py
 │   ├── metrics.py
+│   ├── prometheus.py
 │   └── response.py
 ├── document_processor/
 │   ├── loaders/
 │   ├── splitters/
 │   └── processor.py
 ├── evaluator/
-│   └── retrieval_evaluator.py
+│   ├── retrieval_evaluator.py
+│   └── ragas_evaluator.py
+├── operations/
+│   └── maintenance.py
 ├── models/
 ├── retriever/
 ├── services/
@@ -498,9 +581,12 @@ data/
 │   └── huggingface/
 └── sqlite/
 scripts/
+├── kb_maintenance.py
 ├── migrate_legacy_chroma.py
 ├── export_evaluation_chunks.py
-└── evaluate_retrieval.py
+├── evaluate_retrieval.py
+├── evaluate_ragas.py
+└── version_evaluation_dataset.py
 evaluation/
 ├── golden.example.jsonl
 └── reports/
@@ -514,6 +600,10 @@ frontend/
 ├── lib/
 ├── public/
 └── tests/
+deploy/
+└── redis-ha/
+docker-compose.yml
+run_production.py
 ```
 
 ## 11. 路线图与完成定义
@@ -536,7 +626,7 @@ frontend/
 - Dense、Hybrid、Hybrid+Rerank 对比报告。
 - doc_id/file_type 双路一致过滤。
 - 检索分数、排名、耗时和 Bad Case。
-- 单机 CPU 默认关闭 Reranker；真实黄金集可用于后续调整开关与权重。
+- Reranker 可通过配置切换；全功能环境已开启，真实黄金集继续用于判断收益。
 
 ### Phase 3：交互体验
 
@@ -554,21 +644,18 @@ frontend/
 - Word/PPT/Excel Loader。
 - Office 表格结构保留和完整行分块。
 - 近重复上下文压缩、来源多样性优先和单文档回退补足。
-
-待评估：
-
-- 扫描 PDF OCR。
-- 语义分块和父子分块。
-- HyDE 和意图分类，必须由评估数据驱动启用。
+- 扫描 PDF 的可选本机 OCR。
+- 复用现有 Embedding 的可选语义父子分块与父级上下文扩展。
+- 确定性意图分类和可选 HyDE；当前本机全功能环境已启用高成本能力。
 
 ### Phase 5：评估与运维
 
 - 已完成当前进程的请求、问答、流、缓存、引用和上下文压缩指标。
 - 已完成跨重启匿名问答质量审计、引用覆盖率及前端展示。
 - 已完成 SQLite、Chroma 和原始文件的只读一致性检查。
-- RAGAS 集成、评估集版本化。
-- Prometheus/OpenTelemetry、Token 成本和跨进程监控。
-- 重建索引、数据校验和备份恢复命令。
+- 已完成 RAGAS 离线集成和带 SHA-256 的评估集版本清单。
+- 已完成 Prometheus、Token 成本和 SQLite 跨进程累计监控。
+- 已完成重建索引、数据校验、完整备份、校验和安全恢复命令。
 
 ### Phase 6：前端
 
@@ -579,3 +666,21 @@ frontend/
 - SSE 实时状态、增量回答、停止生成与后端会话分页列表。
 - 对话、文档表、上传队列、来源和候选均有独立滚动边界。
 - 运行/质量/一致性指标弹窗；后端新增聚合统计时须同步设计前端展示。
+
+### Phase 7：三高工程化与 Token 修复
+
+已完成：
+
+- 流式精确 usage 请求、本地 Token 回退估算、估算标记与历史零值回填。
+- Redis 两级检索缓存、语料版本同步、文档分布式锁与全局并发令牌。
+- Uvicorn 多 Worker、请求背压、熔断降级、存活/就绪探针。
+- Redis 单实例开发编排与一主两从三 Sentinel 高可用演练。
+- 前端同步展示 Token 估算来源、Redis/Worker/并发状态。
+
+设计边界：
+
+- Redis 高可用不能替代 SQLite、Chroma 和原文件的数据面高可用。
+- 跨主机阶段应迁移到 PostgreSQL + 对象存储 + 服务化向量库，并把后台入库改为
+  幂等任务队列；在此之前不宣称真正的多节点无状态部署。
+├── cache/
+│   └── redis_coordinator.py

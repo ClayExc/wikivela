@@ -70,3 +70,17 @@ class DocumentParseError(AppException):
 class PersistenceError(AppException):
     def __init__(self, message: str = "元数据存储操作失败"):
         super().__init__(50004, message, status_code=500)
+
+
+class InfrastructureUnavailableError(AppException):
+    """Redis 等可恢复基础设施暂时不可用。"""
+
+    def __init__(self, message: str = "基础设施暂时不可用"):
+        super().__init__(50301, message, status_code=503)
+
+
+class ServiceBusyError(AppException):
+    """并发保护拒绝继续排队，提示客户端稍后重试。"""
+
+    def __init__(self, message: str = "服务繁忙，请稍后重试"):
+        super().__init__(50302, message, status_code=503)

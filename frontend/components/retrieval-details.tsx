@@ -31,6 +31,14 @@ function formatScore(value?: number | null) {
   return typeof value === "number" ? value.toFixed(4) : "—";
 }
 
+const INTENT_LABELS = {
+  factual: "事实查询",
+  summary: "总结归纳",
+  comparison: "比较分析",
+  reasoning: "推理方案",
+  conversational: "日常对话",
+} as const;
+
 export function RetrievalDetails({
   details,
   debugEnabled,
@@ -166,6 +174,43 @@ export function RetrievalDetails({
                   <small>单文档优先上限</small>
                   <strong>
                     {details.debug.context_selection.max_chunks_per_document}
+                  </strong>
+                </div>
+              </div>
+            </section>
+          ) : null}
+
+          {details.debug.query_plan ? (
+            <section className="detail-section">
+              <div className="section-title">
+                <Gauge size={15} />
+                查询规划
+              </div>
+              <div className="timing-grid">
+                <div>
+                  <small>识别意图</small>
+                  <strong>
+                    {INTENT_LABELS[details.debug.query_plan.intent]}
+                  </strong>
+                </div>
+                <div>
+                  <small>多轮改写</small>
+                  <strong>
+                    {details.debug.query_plan.rewritten ? "已启用" : "未使用"}
+                  </strong>
+                </div>
+                <div>
+                  <small>HyDE 假设检索</small>
+                  <strong>
+                    {details.debug.query_plan.hyde_used ? "已启用" : "未使用"}
+                  </strong>
+                </div>
+                <div>
+                  <small>实际检索问题</small>
+                  <strong title={details.debug.query}>
+                    {details.debug.query.length > 18
+                      ? `${details.debug.query.slice(0, 18)}…`
+                      : details.debug.query}
                   </strong>
                 </div>
               </div>

@@ -34,8 +34,11 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://ark.cn-beijing.volces.com/api/v3"
     llm_temperature: float = 0.1
     llm_timeout: int = Field(default=30, ge=1)
+    token_usage_fallback_enabled: bool = True
+    token_usage_backfill_enabled: bool = True
+    tokenizer_encoding: str = "cl100k_base"
 
-    # Embedding 配置
+    # Embedding（嵌入模型）配置
     embedding_model: str = "BAAI/bge-m3"
     embedding_device: str = "cpu"
     embedding_dim: int = 1024
@@ -46,7 +49,7 @@ class Settings(BaseSettings):
     hf_endpoint: str = "https://huggingface.co"
     hf_home: str = "./data/models/huggingface"
 
-    # Reranker 默认关闭，避免首次问答时无提示地加载一个大型交叉编码模型。
+    # Reranker（重排模型）默认关闭，避免首次问答时无提示地加载大型模型。
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
     reranker_device: str = "cpu"
     reranker_local_files_only: bool = False
@@ -71,6 +74,26 @@ class Settings(BaseSettings):
     chunk_size: int = Field(default=512, ge=50)
     chunk_overlap: int = Field(default=50, ge=0)
 
+    # Phase 4（阶段 4）高级文档能力。可能增加 CPU/模型开销的功能默认关闭，
+    # 必须先用本地黄金集验证收益，再通过环境变量启用。
+    ocr_enabled: bool = False
+    ocr_min_text_chars: int = Field(default=20, ge=0)
+    ocr_dpi: int = Field(default=180, ge=72, le=400)
+    ocr_language: str = "ch"
+    semantic_chunking_enabled: bool = False
+    semantic_chunk_min_size: int = Field(default=160, ge=50)
+    semantic_chunk_max_size: int = Field(default=900, ge=100)
+    semantic_breakpoint_threshold: float = Field(
+        default=0.55,
+        ge=-1,
+        le=1,
+    )
+    parent_context_enabled: bool = False
+    parent_context_max_chars: int = Field(default=2000, ge=200)
+    query_intent_enabled: bool = True
+    hyde_enabled: bool = False
+    hyde_max_chars: int = Field(default=800, ge=100, le=4000)
+
     # 文件配置。这里只声明已经存在 Loader 的格式，避免“校验通过、解析失败”。
     upload_dir: str = "./data/uploads"
     max_file_size: int = Field(default=50 * 1024 * 1024, ge=1)
@@ -90,6 +113,47 @@ class Settings(BaseSettings):
     cache_enabled: bool = True
     cache_ttl: int = Field(default=3600, ge=1)
     cache_max_entries: int = Field(default=256, ge=1)
+
+    # Phase 5（阶段 5）评估与运维。价格按“每一百万 Token 的美元价格”
+    # 配置；保持 0 表示只统计 Token、不估算费用。
+    llm_input_cost_per_million: float = Field(default=0, ge=0)
+    llm_output_cost_per_million: float = Field(default=0, ge=0)
+    metrics_retention_days: int = Field(default=90, ge=1, le=3650)
+    prometheus_enabled: bool = True
+
+    # Redis 用于跨 Worker 缓存、语料版本同步、分布式锁和全局并发保护。
+    # fail_open=true 时 Redis 故障只会降级为进程内能力，不阻断知识库问答。
+    redis_enabled: bool = True
+    redis_mode: str = "standalone"
+    redis_url: str = "redis://localhost:6379/0"
+    redis_sentinel_nodes: str = "localhost:26379"
+    redis_sentinel_master: str = "kbqa-master"
+    redis_username: str = ""
+    redis_password: str = ""
+    redis_ssl: bool = False
+    redis_required: bool = False
+    redis_fail_open: bool = True
+    redis_socket_timeout: float = Field(default=1.0, gt=0, le=30)
+    redis_max_connections: int = Field(default=64, ge=4, le=1000)
+    redis_key_prefix: str = "kbqa"
+    redis_cache_ttl: int = Field(default=3600, ge=1)
+    redis_lock_timeout: int = Field(default=120, ge=5)
+    redis_lock_wait_timeout: int = Field(default=15, ge=1)
+    redis_circuit_breaker_seconds: int = Field(default=10, ge=1)
+
+    # 多 Worker 与过载保护。开发入口仍使用 reload 单进程，生产入口读取 workers。
+    server_workers: int = Field(default=2, ge=1, le=32)
+    server_limit_concurrency: int = Field(default=64, ge=1, le=4096)
+    server_backlog: int = Field(default=256, ge=16, le=8192)
+    server_timeout_keep_alive: int = Field(default=5, ge=1, le=120)
+    server_graceful_shutdown_seconds: int = Field(
+        default=30,
+        ge=1,
+        le=600,
+    )
+    chat_local_concurrency: int = Field(default=4, ge=1, le=128)
+    chat_global_concurrency: int = Field(default=8, ge=1, le=1024)
+    chat_concurrency_wait_seconds: int = Field(default=5, ge=0, le=120)
 
     @property
     def cors_origin_list(self) -> list[str]:

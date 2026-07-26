@@ -142,3 +142,29 @@ class VectorStoreManager:
             return 0
         except Exception as exc:
             raise VectorStoreError(f"读取向量库统计失败: {exc}") from exc
+
+    def rebuild_documents(
+        self,
+        documents: Sequence[Document],
+        ids: Sequence[str],
+    ) -> int:
+        """清空并重建 Collection；仅供停机运维 CLI 显式调用。"""
+
+        if len(documents) != len(ids):
+            raise ValueError("documents 与 ids 数量必须一致")
+        try:
+            try:
+                self.client.delete_collection(self.collection_name)
+            except NotFoundError:
+                pass
+            self._vector_store = None
+            if documents:
+                self.add_documents(documents, ids=ids)
+            return len(documents)
+        except AppException:
+            raise
+        except Exception as exc:
+            self._vector_store = None
+            raise VectorStoreError(
+                "重建向量索引失败；SQLite 和原始文件未被修改，可修复后重试"
+            ) from exc

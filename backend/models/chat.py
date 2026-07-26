@@ -12,6 +12,10 @@ class Usage(BaseModel):
     prompt_tokens: int = Field(default=0, ge=0, description="Prompt Token 数")
     completion_tokens: int = Field(default=0, ge=0, description="生成 Token 数")
     total_tokens: int = Field(default=0, ge=0, description="总 Token 数")
+    estimated: bool = Field(
+        default=False,
+        description="模型网关未返回用量时，是否由本地分词器估算",
+    )
 
 
 class SourceInfo(BaseModel):

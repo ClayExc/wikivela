@@ -369,6 +369,7 @@ export function ChatWorkspace() {
         queryClient.invalidateQueries({ queryKey: ["chat-sessions"] }),
         queryClient.invalidateQueries({ queryKey: ["runtime-metrics"] }),
         queryClient.invalidateQueries({ queryKey: ["quality-stats"] }),
+        queryClient.invalidateQueries({ queryKey: ["operational-stats"] }),
         queryClient.invalidateQueries({ queryKey: ["kb-stats"] }),
       ]);
     } catch (reason) {

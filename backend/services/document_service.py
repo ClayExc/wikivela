@@ -11,6 +11,7 @@ from typing import BinaryIO, List, Union
 from langchain_core.documents import Document
 from loguru import logger
 
+from cache.redis_coordinator import RedisCoordinator
 from core.config import settings
 from core.exceptions import (
     AppException,
@@ -36,11 +37,13 @@ class DocumentService:
         vector_store: VectorStoreManager,
         retriever: HybridRetriever,
         metadata_store: MetadataStore,
+        redis_coordinator: RedisCoordinator | None = None,
     ):
         self.processor = processor
         self.vector_store = vector_store
         self.retriever = retriever
         self.metadata_store = metadata_store
+        self.redis_coordinator = redis_coordinator
 
     @staticmethod
     def _sanitize_filename(filename: str) -> str:
@@ -119,7 +122,7 @@ class DocumentService:
             )
         return vector_ids
 
-    def upload_document(
+    def _upload_document_impl(
         self,
         filename: str,
         content: Union[bytes, BinaryIO],
@@ -216,12 +219,30 @@ class DocumentService:
                 raise
             raise
 
+    def upload_document(
+        self,
+        filename: str,
+        content: Union[bytes, BinaryIO],
+    ) -> DocumentMeta:
+        """上传文档，并避免多个 Worker 同时处理同名资源。"""
+
+        if self.redis_coordinator is None:
+            return self._upload_document_impl(filename, content)
+        safe_filename = self._sanitize_filename(filename)
+        lock_name = hashlib.sha256(
+            safe_filename.casefold().encode("utf-8")
+        ).hexdigest()
+        with self.redis_coordinator.distributed_lock(
+            f"upload:{lock_name}"
+        ):
+            return self._upload_document_impl(safe_filename, content)
+
     def list_documents(self) -> List[DocumentMeta]:
         """从 SQLite 获取跨重启持久化的文档列表。"""
 
         return self.metadata_store.list_documents()
 
-    def delete_document(self, doc_id: str) -> None:
+    def _delete_document_impl(self, doc_id: str) -> None:
         """删除向量、元数据、BM25 分块和原始文件。"""
 
         stored = self.metadata_store.get_document(doc_id)
@@ -242,3 +263,14 @@ class DocumentService:
             logger.exception("原始文件删除失败，需人工清理: {}", stored.save_path)
         logger.info(f"文档已删除: {doc_id}")
         runtime_metrics.document_deleted()
+
+    def delete_document(self, doc_id: str) -> None:
+        """删除文档；分布式锁防止并发请求重复删除同一资源。"""
+
+        if self.redis_coordinator is None:
+            self._delete_document_impl(doc_id)
+            return
+        with self.redis_coordinator.distributed_lock(
+            f"document:{doc_id}"
+        ):
+            self._delete_document_impl(doc_id)

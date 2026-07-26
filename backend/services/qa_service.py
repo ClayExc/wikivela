@@ -2,12 +2,15 @@
 
 import time
 import uuid
+from contextlib import contextmanager
+from threading import BoundedSemaphore
 from typing import Any, Callable, Dict, Iterator, List
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, AIMessage
 from loguru import logger
 
+from cache.redis_coordinator import RedisCoordinator
 from chains.qa_chain import QAChainManager
 from chains.citations import (
     CitationStreamFilter,
@@ -15,8 +18,15 @@ from chains.citations import (
     validate_citations,
 )
 from core.config import settings
-from core.exceptions import AppException, LLMCallError, ParamError, SessionNotFoundError
+from core.exceptions import (
+    AppException,
+    LLMCallError,
+    ParamError,
+    ServiceBusyError,
+    SessionNotFoundError,
+)
 from core.metrics import runtime_metrics
+from core.token_usage import complete_usage, merge_usage
 from models.chat import ChatRequest, ChatResponse, SourceInfo, Usage
 from models.quality import QAQualityAudit
 from models.retrieval import ResolvedRetrievalFilter
@@ -32,10 +42,38 @@ class QAService:
         retriever: HybridRetriever,
         metadata_store: MetadataStore,
         llm_factory: Callable[[], BaseChatModel],
+        redis_coordinator: RedisCoordinator | None = None,
     ):
         self.retriever = retriever
         self.metadata_store = metadata_store
         self.llm_factory = llm_factory
+        self.redis_coordinator = redis_coordinator
+        self._chat_semaphore = BoundedSemaphore(
+            value=settings.chat_local_concurrency
+        )
+
+    @contextmanager
+    def _chat_capacity(self):
+        """同时限制单 Worker 与全部 Worker 的问答并发，避免 CPU/LLM 被压垮。"""
+
+        acquired = self._chat_semaphore.acquire(
+            timeout=settings.chat_concurrency_wait_seconds
+        )
+        if not acquired:
+            raise ServiceBusyError("当前 Worker 问答并发已满，请稍后重试")
+        try:
+            if self.redis_coordinator is None:
+                yield
+                return
+            with self.redis_coordinator.concurrency_slot(
+                "chat",
+                limit=settings.chat_global_concurrency,
+                ttl_seconds=max(settings.redis_lock_timeout, 30),
+                wait_seconds=settings.chat_concurrency_wait_seconds,
+            ):
+                yield
+        finally:
+            self._chat_semaphore.release()
 
     def _load_langchain_history(self, session_id: str) -> List:
         """把持久化消息转换为 LangChain 消息对象。"""
@@ -174,6 +212,17 @@ class QAService:
 
         try:
             selection = retrieval.context_selection
+            input_cost = (
+                usage.prompt_tokens
+                * settings.llm_input_cost_per_million
+                / 1_000_000
+            )
+            output_cost = (
+                usage.completion_tokens
+                * settings.llm_output_cost_per_million
+                / 1_000_000
+            )
+            query_plan = retrieval.query_plan
             self.metadata_store.record_qa_audit(
                 QAQualityAudit(
                     session_id=session_id,
@@ -191,6 +240,15 @@ class QAService:
                     retrieval_mode=retrieval.mode,
                     context_candidates=selection.input_candidates,
                     context_selected=selection.selected_candidates,
+                    llm_model=settings.llm_model,
+                    query_intent=(
+                        query_plan.intent if query_plan else "factual"
+                    ),
+                    hyde_used=bool(query_plan and query_plan.hyde_used),
+                    input_cost_usd=input_cost,
+                    output_cost_usd=output_cost,
+                    estimated_cost_usd=input_cost + output_cost,
+                    token_usage_estimated=usage.estimated,
                 )
             )
         except Exception:
@@ -268,7 +326,21 @@ class QAService:
             selected=retrieval.context_selection.selected_candidates,
         )
         sources = self._build_sources(source_docs)
-        usage = Usage(**result.get("usage", {}))
+        usage = complete_usage(
+            Usage(
+                **result.get("usage", {}),
+                estimated=bool(result.get("usage_estimated", False)),
+            ),
+            query=request.query,
+            answer=answer,
+            documents=source_docs,
+            history=history,
+            baseline_tokens=(
+                int(retrieval.planning_usage.get("total_tokens", 0))
+                if retrieval is not None
+                else 0
+            ),
+        )
 
         self.metadata_store.append_exchange(session_id, request.query, answer)
 
@@ -312,7 +384,8 @@ class QAService:
         metric_start = time.perf_counter()
         runtime_metrics.chat_started()
         try:
-            response, retrieval_ms = self._chat_impl(request)
+            with self._chat_capacity():
+                response, retrieval_ms = self._chat_impl(request)
         except Exception:
             runtime_metrics.chat_finished(
                 success=False,
@@ -326,7 +399,7 @@ class QAService:
         )
         return response
 
-    def stream_chat(
+    def _stream_chat_impl(
         self,
         request: ChatRequest,
     ) -> Iterator[Dict[str, Any]]:
@@ -390,7 +463,12 @@ class QAService:
             )
 
             source_docs = retrieval.documents
-            usage: Dict[str, int] = {}
+            planning_usage = dict(retrieval.planning_usage)
+            planning_tokens = int(
+                planning_usage.get("total_tokens", 0)
+            )
+            usage: Dict[str, int] = planning_usage
+            usage_estimated = retrieval.planning_usage_estimated
             answer_parts: list[str] = []
             citation_validation = validate_citations("", len(source_docs))
             yield {
@@ -420,7 +498,10 @@ class QAService:
                                 "data": {"content": filtered_content},
                             }
                     if any(chunk_usage.values()):
-                        usage = chunk_usage
+                        usage = merge_usage(
+                            planning_usage,
+                            chunk_usage,
+                        )
                 tail, citation_validation = citation_filter.finish()
                 if tail:
                     answer_parts.append(tail)
@@ -443,7 +524,14 @@ class QAService:
 
             answer = "".join(answer_parts)
             sources = self._build_sources(source_docs)
-            usage_model = Usage(**usage)
+            usage_model = complete_usage(
+                Usage(**usage, estimated=usage_estimated),
+                query=request.query,
+                answer=answer,
+                documents=source_docs,
+                history=history,
+                baseline_tokens=planning_tokens,
+            )
             self.metadata_store.append_exchange(
                 session_id,
                 request.query,
@@ -495,6 +583,15 @@ class QAService:
                 elapsed_ms=(time.perf_counter() - metric_start) * 1000,
                 retrieval_ms=retrieval_ms,
             )
+
+    def stream_chat(
+        self,
+        request: ChatRequest,
+    ) -> Iterator[Dict[str, Any]]:
+        """在完整 SSE 生命周期内持有并发令牌，断连时自动释放。"""
+
+        with self._chat_capacity():
+            yield from self._stream_chat_impl(request)
 
     def get_history(self, session_id: str):
         """读取完整会话历史。"""

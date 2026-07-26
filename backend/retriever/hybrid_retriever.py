@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections import OrderedDict
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
@@ -12,10 +13,12 @@ from typing import Callable, List, Optional, Sequence
 
 import jieba
 from langchain_core.documents import Document
+from loguru import logger
 from rank_bm25 import BM25Okapi
 
 from core.config import settings
 from core.metrics import runtime_metrics
+from cache.redis_coordinator import RedisCoordinator
 from models.retrieval import (
     ContextSelectionStats,
     RankedDocument,
@@ -33,8 +36,12 @@ class HybridRetriever:
     def __init__(
         self,
         vector_store_factory: Callable[[], VectorStoreManager],
+        redis_coordinator: RedisCoordinator | None = None,
+        corpus_loader: Callable[[], List[Document]] | None = None,
     ):
         self._vector_store_factory = vector_store_factory
+        self.redis_coordinator = redis_coordinator
+        self._corpus_loader = corpus_loader
         self.top_k = settings.retrieve_top_k
         self.final_top_k = settings.rerank_top_k
         self.rerank_candidate_k = settings.rerank_candidate_k
@@ -111,7 +118,13 @@ class HybridRetriever:
             return {"doc_id": doc_ids[0]}
         return {"doc_id": {"$in": doc_ids}}
 
-    def build_index(self, documents: List[Document]) -> None:
+    def build_index(
+        self,
+        documents: List[Document],
+        *,
+        publish_change: bool = False,
+        external_version: int | None = None,
+    ) -> None:
         """从 SQLite 恢复的全部分块重建 BM25 索引。"""
 
         with self._lock:
@@ -125,14 +138,59 @@ class HybridRetriever:
                 self.bm25 = BM25Okapi(tokenized_corpus)
         # 任何语料变化都会让既有候选失效。即使新语料为空也必须清缓存，
         # 否则删除最后一篇文档后仍可能返回旧答案。
-        self._invalidate_cache()
+        self._invalidate_cache(
+            publish_change=publish_change,
+            external_version=external_version,
+        )
 
-    def _invalidate_cache(self) -> None:
-        """提升语料版本并清空缓存，供上传、删除和启动重建统一调用。"""
+    def _invalidate_cache(
+        self,
+        *,
+        publish_change: bool = False,
+        external_version: int | None = None,
+    ) -> None:
+        """清空本地缓存，并按需发布或接收跨 Worker 语料版本。"""
 
         with self._cache_lock:
-            self._corpus_revision += 1
+            if external_version is not None:
+                self._corpus_revision = external_version
+            elif publish_change and self.redis_coordinator is not None:
+                remote_version = self.redis_coordinator.bump_corpus_version()
+                self._corpus_revision = (
+                    remote_version
+                    if remote_version > 0
+                    else self._corpus_revision + 1
+                )
+            else:
+                remote_version = (
+                    self.redis_coordinator.ensure_corpus_version()
+                    if self.redis_coordinator is not None
+                    else 0
+                )
+                self._corpus_revision = (
+                    remote_version
+                    if remote_version > 0
+                    else self._corpus_revision + 1
+                )
             self._cache.clear()
+
+    def _ensure_corpus_current(self) -> None:
+        """查询前检查 Redis 语料版本，必要时从 SQLite 重建当前 Worker 的 BM25。"""
+
+        if self.redis_coordinator is None or self._corpus_loader is None:
+            return
+        remote_version = self.redis_coordinator.get_corpus_version()
+        if remote_version <= 0 or remote_version == self._corpus_revision:
+            return
+        logger.info(
+            "检测到跨 Worker 语料变更，重建 BM25: local={}, remote={}",
+            self._corpus_revision,
+            remote_version,
+        )
+        self.build_index(
+            self._corpus_loader(),
+            external_version=remote_version,
+        )
 
     def _cache_key(
         self,
@@ -170,12 +228,10 @@ class HybridRetriever:
         with self._cache_lock:
             cached = self._cache.get(key)
             if cached is None:
-                runtime_metrics.cache_lookup(hit=False)
                 return None
             created_at, outcome = cached
             if monotonic() - created_at > settings.cache_ttl:
                 self._cache.pop(key, None)
-                runtime_metrics.cache_lookup(hit=False)
                 return None
             self._cache.move_to_end(key)
             result = deepcopy(outcome)
@@ -185,7 +241,115 @@ class HybridRetriever:
             cache_hit=True,
             total_ms=(perf_counter() - lookup_start) * 1000,
         )
-        runtime_metrics.cache_lookup(hit=True)
+        return result
+
+    @staticmethod
+    def _serialize_document(document: Document) -> dict:
+        return {
+            "page_content": document.page_content,
+            "metadata": document.metadata,
+        }
+
+    @staticmethod
+    def _deserialize_document(payload: dict) -> Document:
+        return Document(
+            page_content=str(payload["page_content"]),
+            metadata=dict(payload.get("metadata") or {}),
+        )
+
+    @classmethod
+    def _serialize_outcome(cls, outcome: RetrievalOutcome) -> dict:
+        return {
+            "query": outcome.query,
+            "mode": outcome.mode,
+            "documents": [
+                cls._serialize_document(document)
+                for document in outcome.documents
+            ],
+            "candidates": [
+                {
+                    "document": cls._serialize_document(candidate.document),
+                    "dense_rank": candidate.dense_rank,
+                    "dense_distance": candidate.dense_distance,
+                    "bm25_rank": candidate.bm25_rank,
+                    "bm25_score": candidate.bm25_score,
+                    "rrf_score": candidate.rrf_score,
+                    "rerank_score": candidate.rerank_score,
+                    "final_rank": candidate.final_rank,
+                }
+                for candidate in outcome.candidates
+            ],
+            "timings": outcome.timings.model_dump(),
+            "context_selection": outcome.context_selection.model_dump(),
+        }
+
+    @classmethod
+    def _deserialize_outcome(cls, payload: dict) -> RetrievalOutcome:
+        return RetrievalOutcome(
+            query=str(payload["query"]),
+            mode=payload["mode"],
+            documents=[
+                cls._deserialize_document(document)
+                for document in payload.get("documents", [])
+            ],
+            candidates=[
+                RankedDocument(
+                    document=cls._deserialize_document(item["document"]),
+                    dense_rank=item.get("dense_rank"),
+                    dense_distance=item.get("dense_distance"),
+                    bm25_rank=item.get("bm25_rank"),
+                    bm25_score=item.get("bm25_score"),
+                    rrf_score=item.get("rrf_score"),
+                    rerank_score=item.get("rerank_score"),
+                    final_rank=item.get("final_rank"),
+                )
+                for item in payload.get("candidates", [])
+            ],
+            timings=RetrievalTimings.model_validate(
+                payload.get("timings") or {}
+            ),
+            context_selection=ContextSelectionStats.model_validate(
+                payload.get("context_selection") or {}
+            ),
+        )
+
+    @staticmethod
+    def _distributed_cache_key(key: tuple) -> str:
+        serialized = json.dumps(
+            key,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            default=str,
+        )
+        digest = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+        return f"retrieval:{digest}"
+
+    def _get_distributed_cached(
+        self,
+        key: tuple,
+    ) -> Optional[RetrievalOutcome]:
+        if self.redis_coordinator is None:
+            return None
+        lookup_start = perf_counter()
+        payload = self.redis_coordinator.get_json(
+            self._distributed_cache_key(key)
+        )
+        if payload is None:
+            return None
+        try:
+            result = self._deserialize_outcome(payload)
+        except Exception:
+            self.redis_coordinator.delete(
+                self._distributed_cache_key(key)
+            )
+            return None
+        result.timings = RetrievalTimings(
+            cache_hit=True,
+            total_ms=(perf_counter() - lookup_start) * 1000,
+        )
+        # 回填本地 LRU，后续相同请求不再产生 Redis 网络往返。
+        with self._cache_lock:
+            self._cache[key] = (monotonic(), deepcopy(result))
         return result
 
     def _put_cached(self, key: tuple, outcome: RetrievalOutcome) -> None:
@@ -196,6 +360,12 @@ class HybridRetriever:
             self._cache.move_to_end(key)
             while len(self._cache) > settings.cache_max_entries:
                 self._cache.popitem(last=False)
+        if self.redis_coordinator is not None:
+            self.redis_coordinator.set_json(
+                self._distributed_cache_key(key),
+                self._serialize_outcome(outcome),
+                ttl=settings.redis_cache_ttl,
+            )
 
     def add_documents(self, documents: List[Document]) -> None:
         """添加分块后重建索引。
@@ -205,7 +375,7 @@ class HybridRetriever:
 
         with self._lock:
             combined = list(self.documents) + list(documents)
-        self.build_index(combined)
+        self.build_index(combined, publish_change=True)
 
     def remove_document(self, doc_id: str) -> None:
         """删除指定文档的全部 BM25 分块。"""
@@ -216,7 +386,7 @@ class HybridRetriever:
                 for document in self.documents
                 if document.metadata.get("doc_id") != doc_id
             ]
-        self.build_index(remaining)
+        self.build_index(remaining, publish_change=True)
 
     def dense_retrieve_scored(
         self,
@@ -540,6 +710,44 @@ class HybridRetriever:
             max_chunks_per_document=self.context_max_chunks_per_document,
         )
 
+    @staticmethod
+    def _expand_parent_context(
+        selected: List[RankedDocument],
+    ) -> tuple[List[RankedDocument], List[Document]]:
+        """把命中的语义子块扩展为父级正文，并去除同一父级的重复上下文。"""
+
+        if not settings.parent_context_enabled:
+            return selected, [candidate.document for candidate in selected]
+
+        kept: list[RankedDocument] = []
+        documents: list[Document] = []
+        seen_parents: set[str] = set()
+        for candidate in selected:
+            metadata = candidate.document.metadata
+            parent_id = str(metadata.get("parent_id") or "")
+            parent_content = str(metadata.get("parent_content") or "").strip()
+            if parent_id and parent_id in seen_parents:
+                continue
+            if parent_id:
+                seen_parents.add(parent_id)
+            kept.append(candidate)
+            if not parent_content:
+                # 旧向量或普通分块没有父级正文时保持原对象，避免仅因功能开关
+                # 打开就改写公开元数据。
+                documents.append(candidate.document)
+                continue
+            documents.append(
+                Document(
+                    page_content=parent_content,
+                    metadata={
+                        **metadata,
+                        "matched_child_content": candidate.document.page_content,
+                        "parent_context_expanded": True,
+                    },
+                )
+            )
+        return kept, documents
+
     def retrieve_with_trace(
         self,
         query: str,
@@ -554,6 +762,7 @@ class HybridRetriever:
         if mode not in {"dense", "hybrid", "hybrid_rerank"}:
             raise ValueError(f"不支持的检索模式: {mode}")
         total_start = perf_counter()
+        self._ensure_corpus_current()
 
         # 显式空白名单代表过滤条件没有匹配文档，应避免加载 Embedding/LLM。
         if allowed_doc_ids is not None and not allowed_doc_ids:
@@ -571,8 +780,12 @@ class HybridRetriever:
         if settings.cache_enabled:
             cache_key = self._cache_key(query, mode, allowed_doc_ids)
             cached = self._get_cached(cache_key)
+            if cached is None:
+                cached = self._get_distributed_cached(cache_key)
             if cached is not None:
+                runtime_metrics.cache_lookup(hit=True)
                 return cached
+            runtime_metrics.cache_lookup(hit=False)
 
         dense_ms = 0.0
         sparse_ms = 0.0
@@ -620,6 +833,18 @@ class HybridRetriever:
         selected, context_selection = self._select_context_candidates(
             candidates
         )
+        selected, context_documents = self._expand_parent_context(selected)
+        context_selection = context_selection.model_copy(
+            update={
+                "selected_candidates": len(selected),
+                "distinct_documents": len(
+                    {
+                        self._document_scope_key(candidate)
+                        for candidate in selected
+                    }
+                ),
+            }
+        )
         for candidate in candidates:
             candidate.final_rank = None
         for rank, candidate in enumerate(selected, start=1):
@@ -635,7 +860,7 @@ class HybridRetriever:
         outcome = RetrievalOutcome(
             query=query,
             mode=mode,
-            documents=[candidate.document for candidate in selected],
+            documents=context_documents,
             candidates=candidates,
             timings=timings,
             context_selection=context_selection,

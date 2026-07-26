@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import BaseMessage
-from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
+from chains.query_planner import QueryPlanner
+from core.token_usage import (
+    complete_call_usage,
+    extract_message_usage,
+    merge_usage,
+)
 from models.retrieval import RetrievalOutcome, RetrievalTimings
 
 
@@ -24,6 +30,7 @@ class QAChainManager:
     ):
         self._llm_factory = llm_factory
         self.retriever = retriever
+        self.query_planner = QueryPlanner(llm_factory)
 
     @staticmethod
     def _format_docs(documents: List[Any]) -> str:
@@ -59,28 +66,7 @@ class QAChainManager:
                 for block in content
             )
 
-        raw_usage = getattr(message, "usage_metadata", None) or {}
-        if not raw_usage:
-            response_metadata = getattr(message, "response_metadata", {}) or {}
-            raw_usage = response_metadata.get("token_usage", {}) or {}
-
-        prompt_tokens = int(
-            raw_usage.get("input_tokens", raw_usage.get("prompt_tokens", 0))
-        )
-        completion_tokens = int(
-            raw_usage.get("output_tokens", raw_usage.get("completion_tokens", 0))
-        )
-        total_tokens = int(
-            raw_usage.get(
-                "total_tokens",
-                prompt_tokens + completion_tokens,
-            )
-        )
-        return str(content), {
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
-            "total_tokens": total_tokens,
-        }
+        return str(content), extract_message_usage(message)
 
     def _answer(
         self,
@@ -167,6 +153,35 @@ class QAChainManager:
             timings=RetrievalTimings(),
         )
 
+    def _planned_retrieve(
+        self,
+        *,
+        original_query: str,
+        rewritten_query: str | None,
+        allowed_doc_ids: Optional[Sequence[str]],
+        prior_usage: Optional[Dict[str, int]] = None,
+        prior_usage_estimated: bool = False,
+    ) -> RetrievalOutcome:
+        """统一应用意图识别与可选 HyDE，并把规划结果附加到调试对象。"""
+
+        plan = self.query_planner.plan(
+            original_query=original_query,
+            rewritten_query=rewritten_query,
+        )
+        outcome = self._retrieve(
+            plan.retrieval_query,
+            {"allowed_doc_ids": allowed_doc_ids},
+        )
+        # 检索缓存中的结果可能被其他请求复用，因此返回新对象而不原地修改。
+        return replace(
+            outcome,
+            query_plan=plan.debug,
+            planning_usage=merge_usage(prior_usage or {}, plan.usage),
+            planning_usage_estimated=(
+                prior_usage_estimated or plan.usage_estimated
+            ),
+        )
+
     def prepare_retrieval(
         self,
         input_text: str,
@@ -178,21 +193,36 @@ class QAChainManager:
 
         history = history or []
         retrieval_query = input_text
+        rewrite_usage: dict[str, int] = {}
+        rewrite_usage_estimated = False
         if history:
-            contextualize_chain = (
-                self._contextualize_prompt()
-                | self._llm_factory()
-                | StrOutputParser()
-            )
-            retrieval_query = contextualize_chain.invoke(
+            response = (
+                self._contextualize_prompt() | self._llm_factory()
+            ).invoke(
                 {
                     "input": input_text,
                     "chat_history": history,
                 }
             )
-        return self._retrieve(
-            retrieval_query,
-            {"allowed_doc_ids": allowed_doc_ids},
+            retrieval_query, raw_usage = self._extract_answer_and_usage(
+                response
+            )
+            rewrite_usage, rewrite_usage_estimated = complete_call_usage(
+                raw_usage,
+                prompt_parts=[
+                    *(str(message.content) for message in history),
+                    input_text,
+                ],
+                output=retrieval_query,
+            )
+        return self._planned_retrieve(
+            original_query=input_text,
+            rewritten_query=(
+                retrieval_query if retrieval_query != input_text else None
+            ),
+            allowed_doc_ids=allowed_doc_ids,
+            prior_usage=rewrite_usage,
+            prior_usage_estimated=rewrite_usage_estimated,
         )
 
     def stream_answer(
@@ -234,18 +264,25 @@ class QAChainManager:
         prompt = self._base_qa_prompt()
 
         def chain(inputs):
-            retrieval = self._retrieve(inputs["input"], inputs)
+            retrieval = self._planned_retrieve(
+                original_query=inputs["input"],
+                rewritten_query=None,
+                allowed_doc_ids=inputs.get("allowed_doc_ids"),
+            )
             docs = retrieval.documents
             if not docs:
                 return {
                     "input": inputs["input"],
                     "context": [],
                     "answer": self.NO_CONTEXT_ANSWER,
-                    "usage": {},
+                    "usage": retrieval.planning_usage,
+                    "usage_estimated": (
+                        retrieval.planning_usage_estimated
+                    ),
                     "retrieval": retrieval,
                 }
 
-            answer, usage = self._answer(
+            answer, answer_usage = self._answer(
                 prompt,
                 {
                     "input": inputs["input"],
@@ -257,7 +294,11 @@ class QAChainManager:
                 "input": inputs["input"],
                 "context": docs,
                 "answer": answer,
-                "usage": usage,
+                "usage": merge_usage(
+                    retrieval.planning_usage,
+                    answer_usage,
+                ),
+                "usage_estimated": retrieval.planning_usage_estimated,
                 "retrieval": retrieval,
             }
 
@@ -271,15 +312,36 @@ class QAChainManager:
 
         def chain(inputs):
             if inputs.get("chat_history"):
-                contextualize_chain = (
-                    contextualize_q_prompt
-                    | self._llm_factory()
-                    | StrOutputParser()
+                rewrite_response = (
+                    contextualize_q_prompt | self._llm_factory()
+                ).invoke(inputs)
+                standalone_question, raw_rewrite_usage = (
+                    self._extract_answer_and_usage(rewrite_response)
                 )
-                standalone_question = contextualize_chain.invoke(inputs)
-                retrieval = self._retrieve(standalone_question, inputs)
+                rewrite_usage, rewrite_usage_estimated = complete_call_usage(
+                    raw_rewrite_usage,
+                    prompt_parts=[
+                        *(
+                            str(message.content)
+                            for message in inputs["chat_history"]
+                        ),
+                        inputs["input"],
+                    ],
+                    output=standalone_question,
+                )
+                retrieval = self._planned_retrieve(
+                    original_query=inputs["input"],
+                    rewritten_query=standalone_question,
+                    allowed_doc_ids=inputs.get("allowed_doc_ids"),
+                    prior_usage=rewrite_usage,
+                    prior_usage_estimated=rewrite_usage_estimated,
+                )
             else:
-                retrieval = self._retrieve(inputs["input"], inputs)
+                retrieval = self._planned_retrieve(
+                    original_query=inputs["input"],
+                    rewritten_query=None,
+                    allowed_doc_ids=inputs.get("allowed_doc_ids"),
+                )
             docs = retrieval.documents
 
             if not docs:
@@ -287,11 +349,14 @@ class QAChainManager:
                     "input": inputs["input"],
                     "context": [],
                     "answer": self.NO_CONTEXT_ANSWER,
-                    "usage": {},
+                    "usage": retrieval.planning_usage,
+                    "usage_estimated": (
+                        retrieval.planning_usage_estimated
+                    ),
                     "retrieval": retrieval,
                 }
 
-            answer, usage = self._answer(
+            answer, answer_usage = self._answer(
                 qa_prompt,
                 {
                     **inputs,
@@ -303,7 +368,11 @@ class QAChainManager:
                 "input": inputs["input"],
                 "context": docs,
                 "answer": answer,
-                "usage": usage,
+                "usage": merge_usage(
+                    retrieval.planning_usage,
+                    answer_usage,
+                ),
+                "usage_estimated": retrieval.planning_usage_estimated,
                 "retrieval": retrieval,
             }
 
