@@ -55,6 +55,15 @@ class Settings(BaseSettings):
     reranker_local_files_only: bool = False
     reranker_enabled: bool = False
     reranker_batch_size: int = Field(default=16, ge=1)
+    # CPU 环境下大型 CrossEncoder（交叉编码器）可能单次推理数分钟。
+    # 超过预算后保留已完成的 Hybrid（混合检索）结果，禁止请求无限等待。
+    reranker_timeout_seconds: float = Field(default=20.0, gt=0, le=600)
+    reranker_circuit_breaker_seconds: int = Field(
+        default=300,
+        ge=1,
+        le=3600,
+    )
+    reranker_fail_open: bool = True
 
     # 数据存储配置
     chroma_persist_dir: str = "./data/chroma_db"
@@ -154,6 +163,19 @@ class Settings(BaseSettings):
     chat_local_concurrency: int = Field(default=4, ge=1, le=128)
     chat_global_concurrency: int = Field(default=8, ge=1, le=1024)
     chat_concurrency_wait_seconds: int = Field(default=5, ge=0, le=120)
+
+    # Subagent（子智能体）兼容层。当前实现 A2A 1.0 HTTP+JSON 的发现、
+    # 同步消息与任务查询子集，复用同一套问答、过滤、并发和审计链路。
+    subagent_enabled: bool = True
+    subagent_name: str = "knowledge-base-rag"
+    subagent_version: str = "0.8.0"
+    subagent_description: str = (
+        "基于本地知识库进行可追溯检索问答，返回答案、来源与 Token 用量"
+    )
+    subagent_protocol_version: str = "1.0"
+    subagent_public_base_url: str = ""
+    subagent_task_ttl: int = Field(default=3600, ge=60, le=86400)
+    subagent_task_cache_size: int = Field(default=256, ge=16, le=10000)
 
     @property
     def cors_origin_list(self) -> list[str]:

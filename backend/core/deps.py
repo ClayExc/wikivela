@@ -13,6 +13,7 @@ from document_processor.processor import DocumentProcessor
 from document_processor.splitters import SemanticParentChildSplitter
 from retriever.hybrid_retriever import HybridRetriever
 from services.document_service import DocumentService
+from services.agent_service import AgentService
 from services.qa_service import QAService
 from storage.metadata_store import MetadataStore
 from vectorstore.chroma_store import VectorStoreManager
@@ -81,10 +82,21 @@ def get_qa_service() -> QAService:
     )
 
 
+@lru_cache(maxsize=1)
+def get_agent_service() -> AgentService:
+    """创建复用现有 QA 链路的 Subagent 协议适配器。"""
+
+    return AgentService(
+        qa_service=get_qa_service(),
+        redis_coordinator=get_redis_coordinator(),
+    )
+
+
 def clear_dependency_caches() -> None:
     """清理依赖单例，供测试隔离使用。"""
 
     get_document_service.cache_clear()
+    get_agent_service.cache_clear()
     get_qa_service.cache_clear()
     get_hybrid_retriever.cache_clear()
     get_vector_store.cache_clear()

@@ -231,6 +231,22 @@ export function AppHeader({
                       <small>{metrics.streams_cancelled} 次取消</small>
                     </div>
                     <div>
+                      <span>精排保护</span>
+                      <strong>{metrics.rerank_fallbacks} 次降级</strong>
+                      <small>
+                        {metrics.rerank_timeouts} 次超时 /{" "}
+                        {metrics.rerank_attempts} 次尝试
+                      </small>
+                    </div>
+                    <div>
+                      <span>Subagent 任务</span>
+                      <strong>{metrics.agent_tasks_active} 个活跃</strong>
+                      <small>
+                        {metrics.agent_tasks_total} 次执行 /{" "}
+                        {metrics.agent_idempotent_hits} 次幂等复用
+                      </small>
+                    </div>
+                    <div>
                       <span>文档变更</span>
                       <strong>{metrics.documents_uploaded} 次上传</strong>
                       <small>{metrics.documents_deleted} 次删除</small>

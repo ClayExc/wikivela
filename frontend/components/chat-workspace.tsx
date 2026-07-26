@@ -277,7 +277,9 @@ export function ChatWorkspace() {
 
   async function submitQuestion(query: string) {
     const normalized = query.trim();
-    if (!normalized || streaming) return;
+    // React 状态更新不是同步锁；连续点击或 Enter+按钮可能在同一帧进入两次。
+    // AbortController 引用会同步写入，因此用它阻止重复提交更可靠。
+    if (!normalized || streaming || abortControllerRef.current) return;
     const assistantId = createMessageId();
     const firstQuestion =
       messages.find((message) => message.role === "user")?.content ??

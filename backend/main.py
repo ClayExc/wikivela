@@ -8,9 +8,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import PlainTextResponse
+from starlette.responses import JSONResponse, PlainTextResponse
 
-from api import chat, document, knowledge_base
+from api import agent, chat, document, knowledge_base
 from core.config import settings
 from core.deps import (
     clear_dependency_caches,
@@ -94,7 +94,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title="个人知识库智能问答系统",
     description="基于 LangChain + ChromaDB + SQLite 的 RAG 问答系统",
-    version="0.7.0",
+    version="0.8.0",
     lifespan=lifespan,
 )
 
@@ -148,11 +148,32 @@ app.add_exception_handler(Exception, unexpected_exception_handler)
 
 app.include_router(chat.router, prefix="/api/v1/chat", tags=["对话"])
 app.include_router(document.router, prefix="/api/v1/document", tags=["文档"])
+app.include_router(agent.router, prefix="/a2a", tags=["Subagent / A2A"])
 app.include_router(
     knowledge_base.router,
     prefix="/api/v1/kb",
     tags=["知识库"],
 )
+
+
+@app.get(
+    "/.well-known/agent-card.json",
+    tags=["Subagent / A2A"],
+    include_in_schema=True,
+)
+async def agent_card(request: Request):
+    """返回编排平台可发现的 A2A Agent Card（能力卡）。"""
+
+    if not settings.subagent_enabled:
+        raise HTTPException(status_code=404, detail="Subagent 未启用")
+    card = agent.build_agent_card(str(request.base_url))
+    return JSONResponse(
+        card,
+        headers={
+            "Cache-Control": "public, max-age=300",
+            "ETag": f'W/"{settings.subagent_version}"',
+        },
+    )
 
 
 @app.get("/", tags=["健康检查"])

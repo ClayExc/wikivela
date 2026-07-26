@@ -6,7 +6,10 @@ import hashlib
 import json
 from collections import OrderedDict
 from copy import deepcopy
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import (
+    ThreadPoolExecutor,
+    TimeoutError as FuturesTimeoutError,
+)
 from time import monotonic, perf_counter
 from threading import RLock
 from typing import Callable, List, Optional, Sequence
@@ -67,6 +70,13 @@ class HybridRetriever:
             max_workers=2,
             thread_name_prefix="hybrid-retrieve",
         )
+        # 精排使用独立单线程，避免大型 CrossEncoder 抢占 Dense/BM25 检索线程。
+        # 单线程也能阻止多个相同请求同时把 CPU 和内存压满。
+        self._reranker_executor = ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="hybrid-rerank",
+        )
+        self._reranker_disabled_until = 0.0
 
     @property
     def vector_store_manager(self) -> VectorStoreManager:
@@ -239,6 +249,7 @@ class HybridRetriever:
         # 错记到运行指标和前端调试面板。
         result.timings = RetrievalTimings(
             cache_hit=True,
+            rerank_applied=result.mode == "hybrid_rerank",
             total_ms=(perf_counter() - lookup_start) * 1000,
         )
         return result
@@ -345,6 +356,7 @@ class HybridRetriever:
             return None
         result.timings = RetrievalTimings(
             cache_hit=True,
+            rerank_applied=result.mode == "hybrid_rerank",
             total_ms=(perf_counter() - lookup_start) * 1000,
         )
         # 回填本地 LRU，后续相同请求不再产生 Redis 网络往返。
@@ -563,23 +575,74 @@ class HybridRetriever:
             )
         ]
 
+    def _score_rerank_candidates(
+        self,
+        query: str,
+        candidates: List[RankedDocument],
+    ) -> list[float]:
+        """在线程池内完成模型延迟加载与打分。"""
+
+        self._init_reranker()
+        return self.reranker.score_documents(  # type: ignore[union-attr]
+            query,
+            [candidate.document for candidate in candidates],
+        )
+
     def _rerank_candidates(
         self,
         query: str,
         candidates: List[RankedDocument],
-    ) -> List[RankedDocument]:
-        """仅对配置数量的融合候选打分，限制 CPU 冷启动与推理成本。"""
+    ) -> tuple[List[RankedDocument], bool, str | None]:
+        """在时间预算内精排；超时或失败时安全保留 RRF 融合顺序。"""
 
         if not candidates:
-            return []
-        self._init_reranker()
+            return [], True, None
         rerank_candidates = candidates[
             : max(self.rerank_candidate_k, self.final_top_k)
         ]
-        scores = self.reranker.score_documents(  # type: ignore[union-attr]
+        if monotonic() < self._reranker_disabled_until:
+            runtime_metrics.rerank_finished(applied=False)
+            return candidates, False, "circuit_open"
+
+        future = self._reranker_executor.submit(
+            self._score_rerank_candidates,
             query,
-            [candidate.document for candidate in rerank_candidates],
+            rerank_candidates,
         )
+        try:
+            scores = future.result(
+                timeout=settings.reranker_timeout_seconds
+            )
+        except FuturesTimeoutError:
+            # Python 线程无法强制中止已经进入底层推理的调用。取消尚未开始的任务，
+            # 同时打开熔断窗口，防止后续请求继续排队消耗 CPU。
+            future.cancel()
+            self._reranker_disabled_until = (
+                monotonic() + settings.reranker_circuit_breaker_seconds
+            )
+            runtime_metrics.rerank_finished(
+                applied=False,
+                timed_out=True,
+            )
+            logger.warning(
+                "Reranker 超过 {:.1f} 秒预算，已降级为 Hybrid；"
+                "未来 {} 秒跳过精排",
+                settings.reranker_timeout_seconds,
+                settings.reranker_circuit_breaker_seconds,
+            )
+            if not settings.reranker_fail_open:
+                raise
+            return candidates, False, "timeout"
+        except Exception:
+            self._reranker_disabled_until = (
+                monotonic() + settings.reranker_circuit_breaker_seconds
+            )
+            runtime_metrics.rerank_finished(applied=False)
+            logger.exception("Reranker 执行失败，已降级为 Hybrid")
+            if not settings.reranker_fail_open:
+                raise
+            return candidates, False, "error"
+
         for candidate, score in zip(rerank_candidates, scores, strict=True):
             candidate.rerank_score = score
         rerank_candidates.sort(
@@ -588,7 +651,8 @@ class HybridRetriever:
             else float("-inf"),
             reverse=True,
         )
-        return rerank_candidates
+        runtime_metrics.rerank_finished(applied=True)
+        return rerank_candidates, True, None
 
     @staticmethod
     def _timed(callable_, *args, **kwargs):
@@ -791,6 +855,9 @@ class HybridRetriever:
         sparse_ms = 0.0
         fusion_ms = 0.0
         rerank_ms = 0.0
+        rerank_applied = False
+        rerank_degraded_reason: str | None = None
+        effective_mode = mode
 
         if mode == "dense":
             dense_results, dense_ms = self._timed(
@@ -827,8 +894,14 @@ class HybridRetriever:
 
         if mode == "hybrid_rerank":
             rerank_start = perf_counter()
-            candidates = self._rerank_candidates(query, candidates)
+            (
+                candidates,
+                rerank_applied,
+                rerank_degraded_reason,
+            ) = self._rerank_candidates(query, candidates)
             rerank_ms = (perf_counter() - rerank_start) * 1000
+            if not rerank_applied:
+                effective_mode = "hybrid"
 
         selected, context_selection = self._select_context_candidates(
             candidates
@@ -855,17 +928,22 @@ class HybridRetriever:
             sparse_ms=sparse_ms,
             fusion_ms=fusion_ms,
             rerank_ms=rerank_ms,
+            rerank_applied=rerank_applied,
+            rerank_degraded_reason=rerank_degraded_reason,
             total_ms=(perf_counter() - total_start) * 1000,
         )
         outcome = RetrievalOutcome(
             query=query,
-            mode=mode,
+            mode=effective_mode,
             documents=context_documents,
             candidates=candidates,
             timings=timings,
             context_selection=context_selection,
         )
-        if cache_key is not None:
+        # 降级结果不写入 hybrid_rerank 缓存；熔断恢复后允许再次尝试精排。
+        if cache_key is not None and (
+            mode != "hybrid_rerank" or rerank_applied
+        ):
             self._put_cached(cache_key, outcome)
         return outcome
 
@@ -899,3 +977,4 @@ class HybridRetriever:
         """释放检索线程池。"""
 
         self._executor.shutdown(wait=False, cancel_futures=True)
+        self._reranker_executor.shutdown(wait=False, cancel_futures=True)

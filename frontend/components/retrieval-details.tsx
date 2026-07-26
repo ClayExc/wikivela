@@ -80,6 +80,19 @@ export function RetrievalDetails({
         </div>
       ) : null}
 
+      {details?.debug?.timings_ms.rerank_degraded_reason ? (
+        <div className="notice-card">
+          <AlertTriangle size={17} />
+          <div>
+            <strong>精排已自动降级</strong>
+            <p>
+              Reranker（重排模型）未在时间预算内完成，本次已使用
+              Hybrid（混合检索）结果继续回答。
+            </p>
+          </div>
+        </div>
+      ) : null}
+
       <section className="detail-section">
         <div className="section-title">
           <Link2 size={15} />
@@ -140,6 +153,16 @@ export function RetrievalDetails({
               <div>
                 <small>融合</small>
                 <strong>{details.debug.timings_ms.fusion_ms.toFixed(0)} ms</strong>
+              </div>
+              <div>
+                <small>精排</small>
+                <strong>
+                  {details.debug.timings_ms.rerank_applied
+                    ? `${details.debug.timings_ms.rerank_ms.toFixed(0)} ms`
+                    : details.debug.timings_ms.rerank_degraded_reason
+                      ? "已降级"
+                      : "未启用"}
+                </strong>
               </div>
             </div>
           </section>

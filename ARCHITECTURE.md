@@ -1,8 +1,8 @@
 # Personal Knowledge Base QA System — Architecture
 
-> 文档版本：0.7
+> 文档版本：0.8
 >
-> 对应应用版本：0.7.0
+> 对应应用版本：0.8.0
 >
 > 最后更新：2026-07-26
 
@@ -22,6 +22,7 @@
 8. 通过 SSE、缓存和运行指标改善等待体验与本地排障效率。
 9. 用 Redis 协调缓存、文档变更和全局并发，并在故障时安全降级。
 10. 用存活/就绪探针、多 Worker 与 Sentinel 编排降低单进程/单 Redis 故障影响。
+11. 作为可发现、可委派且可幂等重试的知识库 Subagent 接入多 Agent 编排平台。
 
 当前明确不包含：
 
@@ -40,6 +41,8 @@ flowchart TD
     UI -->|REST / SSE / multipart| API[FastAPI]
     UI --> Local[(浏览器 LocalStorage)]
     Client[其他客户端] -->|REST multipart/json| API
+    Orchestrator[多 Agent 编排平台] -->|A2A HTTP+JSON| AgentAPI[Subagent 适配层]
+    AgentAPI --> Services
     API --> Services[业务服务]
     Services --> Processor[文档处理]
     Services --> Retrieval[混合检索]
@@ -94,6 +97,7 @@ Storage + Model Providers
 - `backend/api/document.py`
 - `backend/api/chat.py`
 - `backend/api/knowledge_base.py`
+- `backend/api/agent.py`
 
 ### Frontend 层
 
@@ -113,6 +117,8 @@ Storage + Model Providers
 
 `DocumentService` 协调文件、解析、Chroma、SQLite、BM25 和文档分布式锁；
 `QAService` 协调历史、Retriever、QA Chain、消息持久化和两级并发保护。
+`AgentService` 把 A2A Message（消息）转换为 `ChatRequest`，并把回答包装为
+Task/Artifact（任务/产物）；`messageId` 通过本地缓存与 Redis 做幂等复用。
 `RedisCoordinator` 统一封装 Standalone、Sentinel、Cluster、连接池、熔断与降级。
 
 Service 通过构造器依赖具体组件。`core/deps.py` 负责生产环境单例，测试可直接注入
@@ -171,8 +177,10 @@ flowchart LR
     Sparse --> RRF
     RRF --> Choice{Reranker 开启?}
     Choice -->|否| Top5[融合 Top 5]
-    Choice -->|是| Rerank[BGE CrossEncoder]
+    Choice -->|是| Rerank[BGE CrossEncoder + 时间预算]
     Rerank --> Top5
+    Rerank -->|超时 / 失败| Fallback[保留 RRF 顺序]
+    Fallback --> Top5
 ```
 
 检索约束：
@@ -183,6 +191,9 @@ flowchart LR
 - 文档/类型过滤先由 SQLite 解析为 doc_id 白名单，再同时作用于两路召回。
 - Reranker 是否启用由环境配置决定；当前全功能模板开启。
 - 启用 Reranker 时只处理融合 Top 20，最终返回 Top 5。
+- Reranker 使用独立单线程；超过预算或加载失败时 fail-open（失败开放）到
+  Hybrid，并打开短时熔断，防止相同请求继续排队占满 CPU。
+- 精排降级结果不写入 `hybrid_rerank` 缓存，熔断恢复后仍可重新尝试。
 - 服务启动只恢复 BM25，不加载 Embedding 或 Reranker。
 - 查询、模式、过滤白名单、检索参数和 Redis 语料版本共同组成缓存键。
 - 一级缓存采用进程内 TTL + 有限 LRU，二级缓存写入 Redis；上传/删除原子提升
@@ -224,6 +235,7 @@ VectorStoreManager  轻量创建
 Embedding           首次向量操作时加载
 LLM                 首次需要生成答案时创建
 Reranker            配置开启且首次精排时加载
+AgentService         首次 A2A 调用时创建，复用 QAService 与 Redis
 ```
 
 Embedding/Reranker 在导入 Hugging Face 客户端前统一配置官方 endpoint 和项目内
@@ -390,7 +402,7 @@ sequenceDiagram
 7. 检查 Redis 语料版本，必要时从 SQLite 重建 BM25。
 8. 依次查询进程 LRU、Redis 二级缓存；未命中时并行执行 Chroma/BM25 统一
    白名单检索并加权 RRF 融合。
-9. 可选对候选池执行 Rerank。
+9. 可选对候选池执行 Rerank；超过时间预算则记录降级并继续使用融合顺序。
 10. 无上下文直接返回固定答案；有上下文则调用 LLM，解析/补全 usage 和来源。
 11. 按需返回不含分块全文的检索调试数据，调试条件使用实际生效范围。
 12. 成功后原子写入 user/assistant 两条消息，并释放并发令牌。
@@ -416,6 +428,9 @@ sequenceDiagram
 | GET | `/api/v1/kb/operational-stats` | 已实现，跨重启请求/Token/成本 |
 | GET | `/api/v1/kb/infrastructure` | 已实现，Redis/Worker/并发状态 |
 | GET | `/api/v1/kb/integrity` | 已实现，只读一致性检查 |
+| GET | `/.well-known/agent-card.json` | 已实现，A2A 能力发现 |
+| POST | `/a2a/message:send` | 已实现，A2A 1.0 同步文本任务 |
+| GET | `/a2a/tasks/{task_id}` | 已实现，查询 TTL 内完成任务 |
 | GET | `/health/live` | 已实现，存活探针 |
 | GET | `/health/ready` | 已实现，就绪探针 |
 | POST | `/api/v1/document/{doc_id}/reindex` | 规划中 |
@@ -455,6 +470,12 @@ HTTP 状态和业务错误码同时保留：
 `filter_notice`，并输出结构化 WARNING。仅无效 ID、类型无文档、或有效 ID 与类型
 交集为空时返回 `40001`；过滤校验早于历史加载和问题改写。
 
+A2A 端点不使用业务 API 的成功信封，而是返回 `application/a2a+json` 的
+Task/Artifact。Agent Card 声明 HTTP+JSON 1.0、`text/plain` 输入输出以及
+`urn:kbqa:retrieval-options:v1` 可选过滤扩展；流式、Push Notification 和活动
+任务取消尚未实现，因此能力位保持 `false`。`contextId` 映射会话，
+`messageId` 用于跨 Worker 幂等重试。
+
 ## 8. 并发与性能
 
 - FastAPI 路由是 async，所有同步重任务通过 Starlette 线程池运行。
@@ -470,8 +491,13 @@ HTTP 状态和业务错误码同时保留：
 - BM25 重建期间通过 `RLock` 保护文档快照。
 - 上传按 1 MiB 块写入，超出上限立即终止。
 - 模型采用延迟加载，首个向量请求和首个精排请求仍有冷启动成本。
-- Reranker 候选池默认限制为 20，避免 CPU 对全部融合结果精排。
+- Reranker 候选池默认限制为 20，并由独立线程、时间预算和熔断保护；CPU 无法
+  在预算内完成时自动使用 Hybrid，前端展示累计降级和超时次数。
 - SSE 的同步 LLM 生成器逐次在线程池取值；客户端断开时关闭生成器并记录取消。
+- 前端以同步写入的 AbortController 阻止同一帧重复提交，并在 SSE 长时间没有
+  事件时主动取消，避免界面永久停留在“正在检索”。
+- Subagent 的任务执行复用现有本机/全局问答背压，任务结果按 TTL 缓存；
+  重复 `messageId` 不会再次调用检索或 LLM。
 - 实时指标使用有限 1000 条延迟窗口计算平均值和 P95，服务重启后清零。
 - 请求数与耗时按 UTC 日期 UPSERT 到 SQLite，可被多个进程安全累计并按配置保留。
 - 问答审计保存 Token、查询意图、HyDE 标记及按配置单价估算的成本，不保存正文。
@@ -521,10 +547,13 @@ flowchart LR
 - Response：Trace ID 一致性。
 - VectorStore：模型异常透传、删除回滚不加载 Embedding。
 - Retrieval：过滤一致性、分数/排名、加权 RRF、精排候选裁剪。
+- Retrieval protection：精排超时回退、熔断跳过和实际模式记录。
 - Evaluator：HitRate/Recall/MRR/nDCG、延迟与 Bad Case 报告。
 - Operations：评估集内容哈希、跨重启指标、Prometheus 和备份路径安全。
 - Filter resolution：无效 ID 降级、有效交集、显式空范围和 LLM 前置短路。
 - Frontend：请求范围构造、过滤提示、双路由 SSR 和生产构建。
+- Frontend streaming：无事件超时、连接取消和重复提交保护。
+- Subagent：Agent Card、协议版本、过滤扩展、任务查询和 messageId 幂等。
 
 命令：
 
@@ -682,5 +711,22 @@ run_production.py
 - Redis 高可用不能替代 SQLite、Chroma 和原文件的数据面高可用。
 - 跨主机阶段应迁移到 PostgreSQL + 对象存储 + 服务化向量库，并把后台入库改为
   幂等任务队列；在此之前不宣称真正的多节点无状态部署。
+
+### Phase 8：有界推理与多 Agent 兼容
+
+已完成：
+
+- Reranker 独立执行、超时降级、熔断和运行指标。
+- 前端重复提交保护、流式无进展超时与清理。
+- A2A Agent Card、HTTP+JSON 同步消息和任务查询。
+- `messageId` 本地/Redis 幂等复用，`contextId` 多轮上下文映射。
+- Subagent 运行指标同步展示在前端状态面板。
+
+后续边界：
+
+- 接入共享平台前增加网关鉴权、租户文档范围、配额和审计主体。
+- 长任务改为持久化任务队列后，再声明 A2A 流式、订阅、取消与 Push
+  Notification 能力。
+- 需要完全协议一致性时引入官方 A2A SDK 的兼容性测试，避免手写模型随规范漂移。
 ├── cache/
 │   └── redis_coordinator.py

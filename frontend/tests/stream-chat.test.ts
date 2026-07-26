@@ -49,4 +49,40 @@ describe("streamChat", () => {
     expect(result.session_id).toBe("session-1");
     expect(result.usage.total_tokens).toBe(3);
   });
+
+  it("流式连接长时间没有事件时自动取消并给出明确错误", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((_url, init: RequestInit) => {
+        const body = new ReadableStream({
+          start(controller) {
+            init.signal?.addEventListener("abort", () => {
+              controller.error(
+                new DOMException("请求已取消", "AbortError"),
+              );
+            });
+          },
+        });
+        return Promise.resolve(
+          new Response(body, {
+            status: 200,
+            headers: { "Content-Type": "text/event-stream" },
+          }),
+        );
+      }),
+    );
+    const payload: ChatRequest = {
+      query: "超时测试",
+      session_id: null,
+      stream: false,
+      debug_retrieval: false,
+    };
+
+    await expect(
+      streamChat(payload, {}, undefined, 10),
+    ).rejects.toMatchObject({
+      name: "ApiError",
+      message: expect.stringContaining("没有进展"),
+    });
+  });
 });

@@ -1,5 +1,7 @@
 """混合检索的分数、过滤、融合和候选裁剪测试。"""
 
+import time
+
 from langchain_core.documents import Document
 
 from models.retrieval import RankedDocument
@@ -41,6 +43,18 @@ class FakeReranker:
     def score_documents(self, query, documents):
         self.candidate_count = len(documents)
         return [float(index) for index in range(len(documents))]
+
+
+class SlowReranker:
+    """模拟 CPU 精排阻塞，验证请求能够按预算降级。"""
+
+    def __init__(self):
+        self.calls = 0
+
+    def score_documents(self, query, documents):
+        self.calls += 1
+        time.sleep(0.1)
+        return [1.0 for _ in documents]
 
 
 def test_hybrid_retrieval_keeps_scores_and_deduplicates():
@@ -215,6 +229,50 @@ def test_reranker_only_scores_configured_candidate_pool():
     assert reranker.candidate_count == 7
     assert len(outcome.documents) == 3
     assert outcome.candidates[0].rerank_score == 6.0
+
+
+def test_reranker_timeout_falls_back_and_opens_circuit(monkeypatch):
+    document = Document(
+        page_content="Agent 架构包含规划、记忆与工具。",
+        metadata={"chunk_id": "agent-1", "doc_id": "doc-agent"},
+    )
+    manager = FakeVectorStore([document])
+    reranker = SlowReranker()
+    monkeypatch.setattr(settings, "cache_enabled", False)
+    monkeypatch.setattr(settings, "reranker_timeout_seconds", 0.01)
+    monkeypatch.setattr(
+        settings,
+        "reranker_circuit_breaker_seconds",
+        60,
+    )
+    monkeypatch.setattr(settings, "reranker_fail_open", True)
+    retriever = HybridRetriever(lambda: manager)
+    retriever.reranker = reranker
+    retriever.build_index([document])
+    try:
+        started = time.perf_counter()
+        first = retriever.retrieve_with_trace(
+            "Agent 架构",
+            mode="hybrid_rerank",
+        )
+        first_elapsed = time.perf_counter() - started
+        started = time.perf_counter()
+        second = retriever.retrieve_with_trace(
+            "另一个 Agent 问题",
+            mode="hybrid_rerank",
+        )
+        second_elapsed = time.perf_counter() - started
+    finally:
+        retriever.close()
+
+    assert first.mode == "hybrid"
+    assert first.timings.rerank_applied is False
+    assert first.timings.rerank_degraded_reason == "timeout"
+    assert first_elapsed < 0.08
+    assert second.mode == "hybrid"
+    assert second.timings.rerank_degraded_reason == "circuit_open"
+    assert second_elapsed < 0.05
+    assert reranker.calls == 1
 
 
 def test_retrieval_cache_reuses_results_and_index_change_invalidates(
