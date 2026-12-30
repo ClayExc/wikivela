@@ -1,5 +1,5 @@
 import { DocumentScope } from "./DocumentScope";
-import { useMemo, useEffect, useRef, useState, type FormEvent } from "react";
+import { lazy, memo, Suspense, useCallback, useMemo, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -25,9 +25,11 @@ import type {
   SpaceSummary,
   UserProfile,
 } from "../types";
-import { AnswerRenderer } from "./AnswerRenderer";
+import "./reading.css";
 import { ProvenanceDrawer } from "./ProvenanceDrawer";
 import { SaveAnswerModal } from "./SaveAnswerModal";
+
+const AnswerRenderer = memo(lazy(() => import("./AnswerRenderer").then(m => ({default: m.AnswerRenderer}))));
 
 interface ChatWorkspaceProps {
   user: UserProfile;
@@ -99,6 +101,12 @@ export function ChatWorkspace({
     kbId: string;
     title: string;
   } | null>(null);
+  const sourceTrigger = useRef<HTMLElement | null>(null);
+  const openSource = useCallback((id: string) => {
+    sourceTrigger.current = document.activeElement as HTMLElement | null;
+    setActiveChunkId(id);
+  }, []);
+  const openCitation = useCallback((cit: CitationItem) => openSource(cit.chunk_id), [openSource]);
   const [activeChunkId, setActiveChunkId] = useState<string | null>(null);
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
   const [expandedSources, setExpandedSources] = useState<Record<string, boolean>>({});
@@ -402,6 +410,7 @@ export function ChatWorkspace({
                 content: done.answer,
                 status: done.status,
                 response_mode: done.response_mode,
+                llm_verification_status: done.llm_verification_status,
                 apply_date: done.apply_date,
                 citations: done.citations,
                 checklist: done.checklist,
@@ -473,7 +482,7 @@ export function ChatWorkspace({
               <button
                 type="button"
                 onClick={() => onReturnToLibrary(returnLibrary.kb_id)}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 hover:border-teal-400 hover:text-teal-800 px-2.5 py-1 text-xs text-slate-600 cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 hover:border-vela-400 hover:text-vela-800 px-2.5 py-1 text-xs text-slate-600 cursor-pointer shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 返回「{returnLibrary.name}」
@@ -494,7 +503,7 @@ export function ChatWorkspace({
           >
             <span
               className={`w-1.5 h-1.5 rounded-full ${
-                isPreviewMode ? "bg-amber-500" : "bg-teal-600"
+                isPreviewMode ? "bg-amber-500" : "bg-vela-600"
               }`}
             />
             <span className="font-medium text-slate-700">
@@ -524,7 +533,7 @@ export function ChatWorkspace({
             {savedNotice && (
               <div
                 role="status"
-                className="rounded-xl border border-teal-200 bg-[#f3faf8] px-4 py-3 text-[13px] text-teal-900 flex flex-wrap items-center justify-between gap-2"
+                className="rounded-xl border border-vela-200 bg-[#f4f6fc] px-4 py-3 text-[13px] text-vela-900 flex flex-wrap items-center justify-between gap-2"
               >
                 <span>
                   已将回答保存为文档「{savedNotice.title}」，现在可以直接搜索和更新。
@@ -568,7 +577,7 @@ export function ChatWorkspace({
                       <button
                         type="button"
                         onClick={onOpenLibrariesHome}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium px-3.5 py-2 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-vela-700 hover:bg-vela-800 text-white text-xs font-medium px-3.5 py-2 cursor-pointer"
                       >
                         前往新建知识库
                       </button>
@@ -594,7 +603,7 @@ export function ChatWorkspace({
                             firstManageableEmptySpace.kb_id,
                           )
                         }
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium px-3.5 py-2 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-vela-700 hover:bg-vela-800 text-white text-xs font-medium px-3.5 py-2 cursor-pointer"
                       >
                         <FileUp className="w-3.5 h-3.5" />
                         添加文档
@@ -612,7 +621,7 @@ export function ChatWorkspace({
                           key={prompt}
                           type="button"
                           onClick={() => void sendQuestion(prompt)}
-                          className="w-full py-3 text-left text-[13px] text-slate-700 hover:text-teal-800 flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                          className="w-full py-3 text-left text-[13px] text-slate-700 hover:text-vela-800 flex items-center justify-between gap-3 transition-colors cursor-pointer"
                         >
                           <span className="truncate">{prompt}</span>
                           <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
@@ -627,10 +636,10 @@ export function ChatWorkspace({
                 if (msg.role === "user") {
                   return (
                     <div key={msg.message_id} className="flex justify-end">
-                      <div className="max-w-[84%] rounded-2xl rounded-tr-sm bg-[#eef7f5] text-slate-900 px-4 py-2.5 text-[14px] leading-relaxed space-y-1">
+                      <div className="max-w-[84%] rounded-2xl rounded-tr-sm bg-[#eff3fb] text-slate-900 px-4 py-2.5 wv-reading space-y-1">
                         <div className="whitespace-pre-wrap">{msg.content}</div>
                         {msg.apply_date && (
-                          <div className="text-[11px] text-teal-800">
+                          <div className="text-[13px] text-vela-800">
                             生效日期：{msg.apply_date}
                           </div>
                         )}
@@ -645,6 +654,12 @@ export function ChatWorkspace({
                   msgIdx > 0 && messages[msgIdx - 1]?.role === "user"
                     ? messages[msgIdx - 1].content
                     : "问答整理笔记";
+                const grouped = new Map<string, CitationItem[]>();
+                for (const source of msg.citations) {
+                  const key = source.version_id;
+                  if (!grouped.has(key)) grouped.set(key, []);
+                  grouped.get(key)!.push(source);
+                }
                 const sourcesOpen =
                   expandedSources[msg.message_id] ?? msg.citations.length <= 2;
 
@@ -663,11 +678,14 @@ export function ChatWorkspace({
                               ? "维拉 · 模型回答"
                               : "维拉 · 检索预览"}
                         </span>
+                        {msg.llm_verification_status === "llm_fallback_preview" && (
+                          <span className="text-amber-800">模型未完成回答，已显示原文摘录</span>
+                        )}
                         {hint && (
                           <span className="text-amber-800">· {hint}</span>
                         )}
                         {!msg.redacted && msg.retrieval_trace?.followup_source && (
-                          <span className="text-teal-800">· 围绕《{msg.retrieval_trace.followup_source}》追问</span>
+                          <span className="text-vela-800">· 围绕《{msg.retrieval_trace.followup_source}》追问</span>
                         )}
                         {msg.apply_date && !msg.redacted && (
                           <span className="text-slate-400">
@@ -697,7 +715,7 @@ export function ChatWorkspace({
                               });
                             }
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 hover:border-teal-400 hover:text-teal-800 disabled:opacity-45 disabled:cursor-not-allowed px-2.5 py-1 text-[11px] text-slate-600 cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 hover:border-vela-400 hover:text-vela-800 disabled:opacity-45 disabled:cursor-not-allowed px-2.5 py-1 text-[13px] text-slate-600 cursor-pointer"
                         >
                           <BookmarkPlus className="w-3.5 h-3.5" />
                           保存为文档
@@ -708,7 +726,7 @@ export function ChatWorkspace({
                     {!msg.redacted &&
                       msg.status === "answered" &&
                       !saveCheck.allowed && (
-                        <div className="text-[11px] text-slate-400">
+                        <div className="text-[13px] text-slate-400">
                           {saveCheck.reason}
                         </div>
                       )}
@@ -719,7 +737,7 @@ export function ChatWorkspace({
                         {msg.rule_evaluations.map((ev) => (
                           <div
                             key={`${msg.message_id}-${ev.rule_id}`}
-                            className="rounded-xl border border-slate-200/90 bg-[#f7fbfa] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                            className="rounded-xl border border-slate-200/90 bg-[#f7f9fd] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
                           >
                             <div className="space-y-0.5">
                               <div className="text-[13px] font-medium text-slate-900">
@@ -739,9 +757,9 @@ export function ChatWorkspace({
                                     (c) =>
                                       c.citation_index === ev.citation_index,
                                   );
-                                  if (target) setActiveChunkId(target.chunk_id);
+                                  if (target) openSource(target.chunk_id);
                                 }}
-                                className="text-xs font-medium text-teal-800 hover:underline cursor-pointer"
+                                className="text-xs font-medium text-vela-800 hover:underline cursor-pointer"
                               >
                                 查看原文 [{ev.citation_index}]
                               </button>
@@ -758,11 +776,13 @@ export function ChatWorkspace({
                         {msg.content}
                       </p>
                     ) : (
+                      <Suspense fallback={<p className="wv-source-text">{msg.content}</p>}>
                       <AnswerRenderer
                         text={msg.content || "正在检索相关资料…"}
                         citations={msg.citations}
-                        onOpenCitation={(cit) => setActiveChunkId(cit.chunk_id)}
+                        onOpenCitation={openCitation}
                       />
+                      </Suspense>
                     )}
 
                     {/* 无足够依据时的标准恢复引导 */}
@@ -776,7 +796,7 @@ export function ChatWorkspace({
 
                     {/* 多版本需要补充日期时，按需出现通用日期选择器 */}
                     {!msg.redacted && msg.status === "needs_document" && (
-                      <button type="button" className="text-sm text-teal-800 hover:underline"
+                      <button type="button" className="text-sm text-vela-800 hover:underline"
                         disabled={sending || !!queryInput.trim()}
                         onClick={() => { setQueryInput(priorUserQuery); inputRef.current?.focus(); }}>
                         编辑刚才的问题
@@ -800,7 +820,7 @@ export function ChatWorkspace({
                             setShowDateFilter(true);
                             void sendQuestion(`适用日期是 ${chosen}`, chosen);
                           }}
-                          className="rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-medium px-3 py-1 cursor-pointer"
+                          className="rounded-lg bg-vela-700 hover:bg-vela-800 disabled:opacity-50 text-white text-xs font-medium px-3 py-1 cursor-pointer"
                         >
                           使用此日期
                         </button>
@@ -809,9 +829,9 @@ export function ChatWorkspace({
 
                     {/* 清单 */}
                     {!msg.redacted && msg.checklist.length > 0 && (
-                      <div className="rounded-xl border border-slate-200/80 bg-[#fafcfc] p-3.5 space-y-2">
+                      <div className="rounded-xl border border-slate-200/80 bg-[#fafbfe] p-3.5 space-y-2">
                         <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
-                          <ClipboardList className="w-4 h-4 text-teal-700" />
+                          <ClipboardList className="w-4 h-4 text-vela-700" />
                           核对清单（{msg.checklist.length} 项）
                         </div>
                         <div className="space-y-1.5">
@@ -833,7 +853,7 @@ export function ChatWorkspace({
                                         [key]: !prev[key],
                                       }))
                                     }
-                                    className="mt-0.5 rounded border-slate-300 text-teal-700"
+                                    className="mt-0.5 rounded border-slate-300 text-vela-700"
                                   />
                                   <span
                                     className={
@@ -847,8 +867,8 @@ export function ChatWorkspace({
                                 </label>
                                 <button
                                   type="button"
-                                  onClick={() => setActiveChunkId(item.chunk_id)}
-                                  className="shrink-0 text-teal-700 hover:underline text-[11px] cursor-pointer"
+                                  onClick={() => openSource(item.chunk_id)}
+                                  className="shrink-0 text-vela-700 hover:underline text-[13px] cursor-pointer"
                                 >
                                   查看原文 [{item.citation_index}]
                                 </button>
@@ -870,33 +890,33 @@ export function ChatWorkspace({
                               [msg.message_id]: !sourcesOpen,
                             }))
                           }
-                          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-teal-800 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-vela-800 cursor-pointer"
                         >
                           {sourcesOpen ? (
                             <ChevronDown className="w-3.5 h-3.5" />
                           ) : (
                             <ChevronRight className="w-3.5 h-3.5" />
                           )}
-                          参考来源（{msg.citations.length}）
+                          参考来源（{grouped.size} 份文档 · {msg.citations.length} 处）
                         </button>
 
                         {sourcesOpen && (
                           <div className="mt-2 border-t border-slate-200/70 divide-y divide-slate-200/60">
-                            {msg.citations.map((cit) => (
+                            {[...grouped.entries()].map(([versionId, refs]) => (
+                              <section key={versionId} className="py-2">
+                                <h4 className="text-sm font-medium">{refs[0].doc_title} · {refs[0].version_label}</h4>
+                                {refs.map((cit) => (
                               <div
                                 key={`${msg.message_id}-${cit.chunk_id}`}
                                 className="py-2.5 flex items-start justify-between gap-3"
                               >
                                 <div className="min-w-0 flex-1 space-y-0.5">
                                   <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                                    <span className="font-semibold text-teal-800">
+                                    <span className="font-semibold text-vela-800">
                                       [{cit.citation_index}]
                                     </span>
-                                    <span className="font-medium text-slate-800">
-                                      {cit.doc_title}
-                                    </span>
                                     <span className="text-slate-400">
-                                      {cit.version_label} · {cit.clause_code}
+                                      {cit.section_path || cit.clause_code}
                                     </span>
                                   </div>
                                   <p className="text-xs text-slate-500 line-clamp-2">
@@ -906,14 +926,14 @@ export function ChatWorkspace({
                                 <div className="flex shrink-0 flex-col items-end gap-2">
                                 <button
                                   type="button"
-                                  onClick={() => setActiveChunkId(cit.chunk_id)}
-                                  className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 hover:border-teal-400 hover:text-teal-800 px-2.5 py-1 text-xs text-slate-700 cursor-pointer"
+                                  onClick={() => openSource(cit.chunk_id)}
+                                  className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 hover:border-vela-400 hover:text-vela-800 px-2.5 py-1 text-xs text-slate-700 cursor-pointer"
                                 >
                                   <Eye className="w-3.5 h-3.5" />
                                   查看原文
                                 </button>
                                 <button type="button" disabled={sending}
-                                  className="text-xs text-teal-800 hover:underline disabled:opacity-50"
+                                  className="text-xs text-vela-800 hover:underline disabled:opacity-50"
                                   onClick={() => {
                                     setSelectedKbIds([cit.kb_id]);
                                     setDocumentIds([cit.doc_id]);
@@ -924,6 +944,8 @@ export function ChatWorkspace({
                                 </button>
                                 </div>
                               </div>
+                                ))}
+                              </section>
                             ))}
                           </div>
                         )}
@@ -941,7 +963,7 @@ export function ChatWorkspace({
         <div className="shrink-0 bg-white px-4 sm:px-8 pb-4 pt-2 border-t border-slate-100">
           <form
             onSubmit={handleFormSubmit}
-            className="max-w-[740px] mx-auto rounded-2xl border border-slate-300/90 focus-within:border-teal-600 focus-within:ring-2 focus-within:ring-teal-600/15 bg-white transition-all"
+            className="max-w-[740px] mx-auto rounded-2xl border border-slate-300/90 focus-within:border-vela-600 focus-within:ring-2 focus-within:ring-vela-600/15 bg-white transition-all"
           >
             <div className="px-3 pt-2">
               <DocumentScope spaces={selectedSpaces} selected={documentIds} disabled={sending}
@@ -959,7 +981,7 @@ export function ChatWorkspace({
                 }
               }}
               placeholder="输入问题，Enter 发送，Shift + Enter 换行…"
-              className="w-full resize-none bg-transparent px-4 pt-3 pb-2 text-[14px] text-slate-900 placeholder:text-slate-400 focus:outline-none"
+              className="w-full resize-none bg-transparent px-4 pt-3 pb-2 wv-reading text-slate-900 placeholder:text-slate-400 focus:outline-none"
             />
 
             <div className="px-3 pb-2.5 pt-1 flex flex-wrap items-center justify-between gap-2">
@@ -973,11 +995,11 @@ export function ChatWorkspace({
                     aria-expanded={kbPickerOpen}
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors cursor-pointer ${
                       selectedSpaces.length > 0
-                        ? "border-teal-200 bg-[#f3faf8] text-teal-900 font-medium"
+                        ? "border-vela-200 bg-[#f4f6fc] text-vela-900 font-medium"
                         : "border-slate-200 text-slate-600 hover:bg-slate-50"
                     }`}
                   >
-                    <BookOpen className="w-3.5 h-3.5 text-teal-700" />
+                    <BookOpen className="w-3.5 h-3.5 text-vela-700" />
                     <span className="max-w-[180px] truncate">{kbTriggerLabel}</span>
                     <ChevronDown className="w-3 h-3 text-slate-400" />
                   </button>
@@ -1000,7 +1022,7 @@ export function ChatWorkspace({
                                   : spaces.map((s) => s.kb_id),
                               );
                             }}
-                            className="text-[11px] text-teal-700 hover:underline cursor-pointer"
+                            className="text-[13px] text-vela-700 hover:underline cursor-pointer"
                           >
                             {selectedKbIds.length === spaces.length
                               ? "只选第一个"
@@ -1024,13 +1046,13 @@ export function ChatWorkspace({
                                   type="checkbox"
                                   checked={selectedKbIds.includes(sp.kb_id)}
                                   onChange={() => toggleKb(sp.kb_id)}
-                                  className="rounded border-slate-300 text-teal-700"
+                                  className="rounded border-slate-300 text-vela-700"
                                 />
                                 <span className="truncate text-slate-800">
                                   {sp.name}
                                 </span>
                               </span>
-                              <span className="text-[11px] text-slate-400 shrink-0">
+                              <span className="text-[13px] text-slate-400 shrink-0">
                                 {sp.ready_versions} 份
                               </span>
                             </label>
@@ -1044,7 +1066,7 @@ export function ChatWorkspace({
                 {/* 可选生效日期筛选（日常默认折叠） */}
                 {showDateFilter ? (
                   <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2 py-0.5 text-xs">
-                    <Calendar className="w-3.5 h-3.5 text-teal-700" />
+                    <Calendar className="w-3.5 h-3.5 text-vela-700" />
                     <input
                       aria-label="生效日期筛选"
                       type="date"
@@ -1058,7 +1080,7 @@ export function ChatWorkspace({
                         setApplyDate("");
                         setShowDateFilter(false);
                       }}
-                      className="text-[11px] text-slate-400 hover:text-slate-700 cursor-pointer"
+                      className="text-[13px] text-slate-400 hover:text-slate-700 cursor-pointer"
                     >
                       清除
                     </button>
@@ -1089,7 +1111,7 @@ export function ChatWorkspace({
                 <button
                   type="submit"
                   disabled={!queryInput.trim() || selectedKbIds.length === 0}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-45 text-white text-xs font-medium px-3.5 py-2 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-vela-700 hover:bg-vela-800 disabled:opacity-45 text-white text-xs font-medium px-3.5 py-2 transition-colors cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
                   发送
@@ -1104,7 +1126,16 @@ export function ChatWorkspace({
       <ProvenanceDrawer
         chunkId={activeChunkId}
         backLabel="返回原问题"
-        onClose={() => setActiveChunkId(null)}
+        onClose={() => {
+          setActiveChunkId(null);
+          const trigger = sourceTrigger.current;
+          requestAnimationFrame(() => {
+            if (trigger?.isConnected) {
+              trigger.focus({ preventScroll: true });
+              trigger.scrollIntoView({ block: "nearest" });
+            }
+          });
+        }}
       />
 
       {saveModal && (

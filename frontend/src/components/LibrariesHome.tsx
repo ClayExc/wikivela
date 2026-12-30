@@ -1,11 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import {
-  BookOpen,
-  FolderPlus,
-  RefreshCw,
-  Search,
-  X,
-} from "lucide-react";
+import { BookOpen, FolderPlus, RefreshCw, Search, X } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import {
   isMacPlatform,
@@ -69,7 +63,6 @@ export function LibrariesHome({
   const scrollRef = useRef<HTMLElement | null>(null);
   const shortcutLabel = useMemo(() => (isMacPlatform() ? "⌘K" : "Ctrl K"), []);
 
-  // 从详情返回首页时恢复滚动位置
   useEffect(() => {
     const el = scrollRef.current;
     if (el && viewState.scrollTop > 0) {
@@ -128,31 +121,22 @@ export function LibrariesHome({
   const isMultiSpace = spaces.length >= 2;
 
   return (
-    <main ref={scrollRef} className="flex-1 overflow-y-auto bg-white">
-      <div className="max-w-5xl mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6">
-        {/* 顶部栏：标题 + 查找 + 新建 */}
-        <header className="flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-slate-200/80">
-          <div className="min-w-0">
-            <h1 className="text-xl font-semibold text-slate-900 tracking-tight">
-              知识库
-            </h1>
-            {spaces.length > 0 && (
-              <p className="text-[13px] text-slate-500 mt-0.5 tabular-nums">
-                可访问 {spaces.length} 个知识库
-              </p>
-            )}
-          </div>
+    <main ref={scrollRef} className="flex-1 overflow-y-auto bg-[var(--wv-bg)]">
+      <div className="max-w-5xl mx-auto px-5 sm:px-8 py-7 sm:py-9 space-y-8">
+        {/* 顶栏：24px 标题 + 查找（桌面）+ 新建（管理员） */}
+        <header className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[var(--wv-border)]">
+          <h1 className="wv-title">知识库</h1>
 
           <div className="flex items-center gap-2.5 flex-wrap">
             {spaces.length > 0 && (
               <button
                 type="button"
                 onClick={(e) => onOpenSearch(e.currentTarget)}
-                className="hidden md:inline-flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white hover:border-teal-400 px-3 py-2 text-[13px] text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
+                className="hidden md:inline-flex wv-btn-secondary"
               >
-                <Search className="w-3.5 h-3.5 text-slate-400" />
+                <Search className="w-4 h-4 text-[var(--wv-ink-muted)]" />
                 <span>查找文档</span>
-                <kbd className="inline-block rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-sans text-slate-400">
+                <kbd className="rounded-md bg-[var(--wv-surface-subtle)] px-1.5 py-0.5 text-[12px] leading-4 text-[var(--wv-ink-muted)] font-normal">
                   {shortcutLabel}
                 </kbd>
               </button>
@@ -162,7 +146,7 @@ export function LibrariesHome({
               <button
                 type="button"
                 onClick={() => setShowCreate((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-[13px] font-medium px-3.5 py-2 transition-colors cursor-pointer"
+                className="wv-btn-primary"
               >
                 <FolderPlus className="w-4 h-4" />
                 新建知识库
@@ -175,7 +159,7 @@ export function LibrariesHome({
         {loadError && (
           <div
             role="alert"
-            className="rounded-xl border border-rose-200 bg-rose-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-[13px] text-rose-800"
+            className="rounded-xl border border-[var(--wv-danger-border)] bg-[var(--wv-danger-soft)] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-[length:var(--wv-ui)] text-[var(--wv-danger)]"
           >
             <span>{loadError}</span>
             <button
@@ -189,20 +173,18 @@ export function LibrariesHome({
           </div>
         )}
 
-        {/* 新建知识库表单 */}
+        {/* 新建知识库内联表单 */}
         {showCreate && isAdmin && (
           <form
             onSubmit={handleCreate}
-            className="rounded-2xl border border-teal-200 bg-[#f7fbfa] p-5 space-y-4"
+            className="rounded-2xl border border-[var(--wv-accent-border)] bg-[var(--wv-surface-subtle)] p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-900">
-                新建知识库
-              </h2>
+              <h2 className="wv-heading">新建知识库</h2>
               <button
                 type="button"
                 onClick={() => setShowCreate(false)}
-                className="text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
+                className="wv-btn-ghost px-2.5 py-1 text-[length:var(--wv-meta)]"
               >
                 取消
               </button>
@@ -213,15 +195,15 @@ export function LibrariesHome({
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="知识库名称，例如：产品操作手册"
-                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                placeholder="知识库名称，例如：产品设计指南"
+                className="wv-input px-3.5 py-2"
               />
               <input
                 type="text"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="简短说明用途（可选）"
-                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                className="wv-input px-3.5 py-2"
               />
               <select
                 aria-label="访问范围"
@@ -229,14 +211,14 @@ export function LibrariesHome({
                 onChange={(e) =>
                   setVisibility(e.target.value as "public_org" | "restricted")
                 }
-                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                className="wv-input px-3 py-2"
               >
                 <option value="restricted">受限（仅授权成员可见）</option>
-                <option value="public_org">团队共享（按授权访问）</option>
+                <option value="public_org">共享（按授权访问）</option>
               </select>
             </div>
             {error && (
-              <div role="alert" className="text-xs text-rose-700">
+              <div role="alert" className="text-[length:var(--wv-meta)] text-[var(--wv-danger)]">
                 {error}
               </div>
             )}
@@ -244,7 +226,7 @@ export function LibrariesHome({
               <button
                 type="submit"
                 disabled={creating || !name.trim()}
-                className="rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-medium px-4 py-2 cursor-pointer"
+                className="wv-btn-primary"
               >
                 {creating ? "创建中…" : "创建知识库"}
               </button>
@@ -258,31 +240,31 @@ export function LibrariesHome({
             {[0, 1, 2].map((idx) => (
               <div
                 key={idx}
-                className="h-40 rounded-2xl border border-slate-200/80 bg-slate-50/60 animate-pulse"
+                className="h-44 rounded-2xl border border-[var(--wv-border)] bg-[var(--wv-surface-subtle)] animate-pulse"
               />
             ))}
           </div>
         ) : spaces.length === 0 ? (
-          /* 空库状态：按角色提供清晰下一步 */
-          <section className="max-w-xl mx-auto mt-4 rounded-2xl border border-dashed border-slate-300 bg-[#fafcfc] px-6 py-12 text-center space-y-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-[#e7f5f2] text-teal-700 flex items-center justify-center mx-auto">
+          /* 空库状态：不靠装饰填充，只给明确下一步 */
+          <section className="max-w-lg mx-auto mt-6 rounded-2xl border border-dashed border-[var(--wv-border-strong)] bg-[var(--wv-surface-subtle)] px-6 py-12 text-center space-y-4">
+            <div className="w-11 h-11 rounded-2xl bg-[var(--wv-accent-soft)] text-[var(--wv-accent)] flex items-center justify-center mx-auto">
               <BookOpen className="w-5 h-5" />
             </div>
-            <div className="text-base font-semibold text-slate-900">
+            <div className="wv-heading">
               {isAdmin ? "还没有知识库" : "当前暂无可访问的知识库"}
             </div>
-            <p className="text-[13px] text-slate-500 max-w-md mx-auto leading-relaxed">
+            <p className="text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] text-[var(--wv-ink-muted)] max-w-md mx-auto">
               {isAdmin
-                ? "新建第一个知识库并添加文档后，团队成员就可以在这里搜索资料、核对原文或直接提问。"
-                : "请联系管理员为您分配对应知识库的访问权限，授权后重新加载即可查看。"}
+                ? "创建一个知识库并添加文档，团队成员就可以搜索资料、查看原文或提问。"
+                : "请联系管理员为您分配访问权限，授权后重新加载即可查看。"}
             </p>
-            <div className="pt-1 flex items-center justify-center gap-2.5">
+            <div className="pt-1 flex items-center justify-center">
               {isAdmin ? (
                 !showCreate && (
                   <button
                     type="button"
                     onClick={() => setShowCreate(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-[13px] font-medium px-4 py-2.5 cursor-pointer"
+                    className="wv-btn-primary"
                   >
                     <FolderPlus className="w-4 h-4" />
                     新建知识库
@@ -292,9 +274,9 @@ export function LibrariesHome({
                 <button
                   type="button"
                   onClick={() => void onSpacesChanged()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:border-teal-400 text-slate-700 text-[13px] font-medium px-4 py-2 cursor-pointer"
+                  className="wv-btn-secondary"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
+                  <RefreshCw className="w-4 h-4" />
                   重新加载
                 </button>
               )}
@@ -318,12 +300,10 @@ export function LibrariesHome({
               }
             />
 
-            {/* 下方：单库聚焦视图 vs 多库筛选与卡片网格 */}
+            {/* 下方：单库聚焦 vs 多库筛选网格 */}
             {isSingleSpace ? (
-              <section aria-label="当前知识库" className="space-y-2.5">
-                <h2 className="text-[13px] font-semibold text-slate-800">
-                  全部知识库
-                </h2>
+              <section aria-label="全部知识库" className="space-y-3.5">
+                <h2 className="wv-heading">全部知识库</h2>
                 <div className="max-w-2xl">
                   <LibraryCard
                     space={spaces[0]}
@@ -340,15 +320,18 @@ export function LibrariesHome({
               </section>
             ) : (
               isMultiSpace && (
-                <section aria-label="全部知识库" className="space-y-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2.5">
-                    <h2 className="text-[13px] font-semibold text-slate-800">
-                      全部知识库
-                    </h2>
+                <section aria-label="全部知识库" className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-baseline gap-2">
+                      <h2 className="wv-heading">全部知识库</h2>
+                      <span className="wv-meta tabular-nums">
+                        {spaces.length}
+                      </span>
+                    </div>
 
-                    <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                      <div className="relative flex-1 sm:w-56">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+                      <div className="relative flex-1 sm:w-60">
+                        <Search className="w-4 h-4 text-[var(--wv-ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <input
                           type="text"
                           aria-label="按名称查找知识库"
@@ -360,7 +343,7 @@ export function LibrariesHome({
                             })
                           }
                           placeholder="按名称查找知识库…"
-                          className="w-full rounded-xl border border-slate-200/90 bg-white pl-8 pr-7 py-1.5 text-[13px] text-slate-800 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none"
+                          className="wv-input w-full pl-9 pr-8 py-1.5"
                         />
                         {viewState.filterQuery && (
                           <button
@@ -372,7 +355,7 @@ export function LibrariesHome({
                               })
                             }
                             aria-label="清空知识库筛选"
-                            className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-[var(--wv-ink-muted)] hover:text-[var(--wv-ink)] cursor-pointer"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -388,7 +371,7 @@ export function LibrariesHome({
                             sortBy: e.target.value as HomeSortBy,
                           })
                         }
-                        className="rounded-xl border border-slate-200/90 bg-white px-2.5 py-1.5 text-[13px] text-slate-700 focus:border-teal-600 focus:outline-none"
+                        className="wv-input px-3 py-1.5"
                       >
                         <option value="updated_desc">按最近更新</option>
                         <option value="name_asc">按名称 A-Z</option>
@@ -398,8 +381,8 @@ export function LibrariesHome({
                   </div>
 
                   {visibleSpaces.length === 0 ? (
-                    <div className="rounded-2xl border border-slate-200/80 py-10 px-6 text-center space-y-2">
-                      <p className="text-[13px] text-slate-600">
+                    <div className="rounded-2xl border border-[var(--wv-border)] py-10 px-6 text-center space-y-2.5">
+                      <p className="text-[length:var(--wv-ui)] text-[var(--wv-ink-muted)]">
                         未找到包含「{viewState.filterQuery}」的知识库。
                       </p>
                       <button
@@ -407,7 +390,7 @@ export function LibrariesHome({
                         onClick={() =>
                           onViewStateChange({ ...viewState, filterQuery: "" })
                         }
-                        className="text-xs font-medium text-teal-700 hover:underline cursor-pointer"
+                        className="text-[length:var(--wv-ui)] font-medium text-[var(--wv-accent)] hover:underline cursor-pointer"
                       >
                         清空筛选
                       </button>

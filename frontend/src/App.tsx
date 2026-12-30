@@ -311,7 +311,7 @@ export function App() {
 
   if (booting) {
     return (
-      <div className="min-h-dvh flex items-center justify-center bg-white text-xs text-slate-500">
+      <div className="min-h-dvh flex items-center justify-center bg-[var(--wv-bg)] wv-meta">
         正在连接维拉…
       </div>
     );
@@ -327,7 +327,7 @@ export function App() {
     spaces.find((s) => s.kb_id === chatReturnKbId) ?? null;
 
   return (
-    <div className="h-dvh flex overflow-hidden bg-white text-slate-800">
+    <div className="h-dvh flex overflow-hidden bg-[var(--wv-bg)] text-[var(--wv-ink)]">
       <AppSidebar
         user={user}
         activeView={activeTab}
@@ -346,20 +346,20 @@ export function App() {
         onLogout={() => void handleLogout()}
       />
 
-      <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-white">
-        {/* 窄屏极简顶栏 */}
-        <header className="md:hidden h-12 shrink-0 border-b border-slate-200/80 bg-white px-3 flex items-center justify-between gap-2">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--wv-bg)]">
+        {/* 窄屏极简顶栏（48px+ 舒适触控目标） */}
+        <header className="md:hidden min-h-[52px] shrink-0 border-b border-[var(--wv-border)] bg-[var(--wv-bg)] px-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
               aria-label="打开导航栏"
-              className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer shrink-0"
+              className="p-2 rounded-lg text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-hover)] cursor-pointer shrink-0"
             >
-              <Menu className="w-4 h-4" />
+              <Menu className="w-5 h-5" />
             </button>
-            <BrandMark size={20} />
-            <span className="text-sm font-semibold text-[#143638] truncate">
+            <BrandMark size={22} />
+            <span className="text-[15px] leading-6 font-semibold text-[#101f38] truncate">
               {activeTab === "chat"
                 ? "对话"
                 : activeLibrary
@@ -372,16 +372,16 @@ export function App() {
               type="button"
               onClick={(e) => handleOpenSearch(e.currentTarget)}
               aria-label="查找文档"
-              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
+              className="p-2 rounded-lg text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-hover)] cursor-pointer"
             >
               <Search className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={() => handleStartNewChat()}
-              className="inline-flex items-center gap-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium px-2.5 py-1.5 cursor-pointer"
+              className="wv-btn-primary min-h-[36px] px-3 py-1.5"
             >
-              <MessageSquarePlus className="w-3.5 h-3.5" />
+              <MessageSquarePlus className="w-4 h-4" />
               新对话
             </button>
           </div>

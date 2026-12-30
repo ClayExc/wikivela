@@ -1,0 +1,31 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>维拉 · 阅读体验样张</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#202928;background:white;font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:14px 5%;background:#f5f7f7;border-bottom:1px solid #e8eceb}b{font-weight:600}header b{margin-right:auto}
+select{padding:7px 12px;border:1px solid #d9e2e0;border-radius:8px;background:white;color:inherit;font:inherit}
+main{max-width:840px;padding:40px 26px;margin:auto;font-family:var(--font);font-size:var(--ui);line-height:1.6}
+h1{font-size:var(--title);line-height:32px;margin:0 0 5px;font-weight:600}
+aside,small{font-size:var(--meta);color:var(--muted)}section{display:flex;gap:12px;align-items:center;padding:15px 0;border-bottom:1px solid #e9eeed}section small{margin-left:auto}section i{font-style:normal;color:#0f766e}article{padding-top:30px;font-size:var(--read);line-height:1.75}h2{font-size:1.13em;font-weight:600;line-height:1.5;margin:20px 0 8px}p{margin:0 0 14px}em{font-style:normal;font-size:13px;color:#0f7167;background:#eef8f6;padding:1px 6px;border-radius:5px}footer{color:#657370;font-size:13px;text-align:center;margin:20px}
+@media(max-width:600px){main{padding:24px 18px}header b{width:100%}section{flex-wrap:wrap;gap:6px}section small{margin-left:0}}
+</style>
+<header><b>WikiVela　/　排版样张</b><select id="font" aria-label="字体"><option>系统字体</option><option selected>思源系 · Noto Sans SC</option><option>微软雅黑</option></select><select id="size" aria-label="字号"><option>紧凑 · 正文 14</option><option selected>舒适 · 正文 16</option><option>大字 · 正文 18</option></select></header>
+<main><h1>团队知识库</h1><aside>最近更新</aside>
+<section><i>▤</i> 产品设计指南 <small>产品与设计　·　今天 10:24</small></section>
+<section><i>▤</i> API 接入说明与更新记录 <small>研发中心　·　昨天 16:30</small></section>
+<article><aside>维拉　·　参考了 2 份资料</aside>
+<h2>怎样让同事更快找到最新资料？</h2>
+<p>将同一主题的文档放在一起，标题里写清用途。更新已有内容时，保留原来的文档入口，这样同事从之前的对话里也能找到它。 <em>[1]</em></p>
+<p>只记得文档里的一句话？按 Ctrl + K，输入其中几个关键词。选中搜索结果，就能看到命中段落和上下文。 <em>[2]</em></p>
+<h2>团队共享</h2><p>需要共同维护资料时，可以邀请成员加入知识库，并根据分工设置阅读或管理权限。</p></article></main>
+<footer>本地排版样张 · 示例内容 · <span id="actual"></span></footer>
+<script>
+const f=document.querySelector('#font'),s=document.querySelector('#size')
+function apply(){
+const faces=['system-ui,"PingFang SC","Microsoft YaHei",sans-serif','"Inter","Segoe UI","Noto Sans SC","Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif','"Microsoft YaHei",sans-serif']
+const [title,ui,meta,read]=[[20,13,11,14],[24,14,13,16],[26,16,14,18]][s.selectedIndex]
+for(const [k,v] of Object.entries({title,ui,meta,read}))document.body.style.setProperty('--'+k,v+'px')
+document.body.style.setProperty('--font',faces[f.selectedIndex]);document.body.style.setProperty('--muted',s.selectedIndex?'#64716f':'#94a3b8')
+document.querySelector('#actual').textContent='标题 '+title+' / 列表 '+ui+' / 辅助 '+meta+' / 正文 '+read+' px'
+}
+f.onchange=s.onchange=apply;apply()
+</script></html>

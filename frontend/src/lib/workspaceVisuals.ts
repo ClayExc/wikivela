@@ -36,10 +36,10 @@ export interface LibraryVisual {
 const LIBRARY_VISUALS: LibraryVisual[] = [
   {
     Icon: BookOpen,
-    iconBg: "bg-[#e7f5f2]",
-    iconColor: "text-[#0f766e]",
-    badgeBg: "bg-[#eef8f6]",
-    badgeText: "text-[#0f766e]",
+    iconBg: "bg-[#e8eefb]",
+    iconColor: "text-[#233d70]",
+    badgeBg: "bg-[#eff3fd]",
+    badgeText: "text-[#233d70]",
   },
   {
     Icon: Layers,
@@ -50,10 +50,10 @@ const LIBRARY_VISUALS: LibraryVisual[] = [
   },
   {
     Icon: FolderKanban,
-    iconBg: "bg-[#ecf6ef]",
-    iconColor: "text-[#15803d]",
-    badgeBg: "bg-[#f1f9f3]",
-    badgeText: "text-[#15803d]",
+    iconBg: "bg-[#f1ecf8]",
+    iconColor: "text-[#65518b]",
+    badgeBg: "bg-[#f5f1fb]",
+    badgeText: "text-[#65518b]",
   },
   {
     Icon: Library,
@@ -71,10 +71,10 @@ const LIBRARY_VISUALS: LibraryVisual[] = [
   },
   {
     Icon: Compass,
-    iconBg: "bg-[#ebf5f7]",
-    iconColor: "text-[#0e7490]",
-    badgeBg: "bg-[#f1f8fa]",
-    badgeText: "text-[#0e7490]",
+    iconBg: "bg-[#eef1f9]",
+    iconColor: "text-[#425788]",
+    badgeBg: "bg-[#f3f5fc]",
+    badgeText: "text-[#425788]",
   },
   {
     Icon: Bookmark,
@@ -85,9 +85,9 @@ const LIBRARY_VISUALS: LibraryVisual[] = [
   },
   {
     Icon: Archive,
-    iconBg: "bg-[#f1f5f9]",
+    iconBg: "bg-[#eef2f5]",
     iconColor: "text-[#334155]",
-    badgeBg: "bg-[#f8fafc]",
+    badgeBg: "bg-[#f4f6f8]",
     badgeText: "text-[#334155]",
   },
 ];
@@ -98,7 +98,6 @@ function hashString(input: string): number {
     h ^= input.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
-  // avalanche finalizer to minimize collisions on short/similar IDs
   h ^= h >>> 16;
   h = Math.imul(h, 0x85ebca6b);
   h ^= h >>> 13;

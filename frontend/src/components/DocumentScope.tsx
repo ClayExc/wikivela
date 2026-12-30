@@ -47,7 +47,7 @@ export function DocumentScope({ spaces, selected, disabled, onChange }: Props) {
   return (
     <div className="mx-auto mb-2 flex max-w-3xl items-center gap-2 text-xs">
       <button type="button" disabled={disabled || !spaces.length}
-        className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-teal-800 hover:bg-teal-50 disabled:opacity-50"
+        className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-vela-800 hover:bg-vela-50 disabled:opacity-50"
         onClick={() => {
           setDraft(selected);
           setStatus("loading");
@@ -58,7 +58,7 @@ export function DocumentScope({ spaces, selected, disabled, onChange }: Props) {
         <FileText size={14} />
         {selected.length ? "仅查 " + selected.length + " 份文档" : "指定文档"}
       </button>
-      {!!selected.length && <button type="button" disabled={disabled} className="text-slate-500 hover:text-teal-800" onClick={() => onChange([])}>恢复全库</button>}
+      {!!selected.length && <button type="button" disabled={disabled} className="text-slate-500 hover:text-vela-800" onClick={() => onChange([])}>恢复全库</button>}
       <dialog ref={dialog} aria-label="指定文档" onClose={() => setOpen(false)}
         className="m-auto w-[min(92vw,480px)] rounded-2xl bg-white p-5 text-sm text-slate-800 shadow-xl backdrop:bg-slate-950/30">
         <div className="mb-4 flex items-center justify-between">
@@ -73,7 +73,7 @@ export function DocumentScope({ spaces, selected, disabled, onChange }: Props) {
             !list.length ? (query ? "未找到匹配的文档" : "所选知识库暂无可用文档") :
             list.map(d => (
               <label key={d.id} className="flex cursor-pointer items-center gap-3 rounded-lg p-2 hover:bg-slate-50">
-                <input type="checkbox" className="accent-teal-700" checked={draft.includes(d.id)}
+                <input type="checkbox" className="accent-vela-700" checked={draft.includes(d.id)}
                   disabled={draft.length >= 50 && !draft.includes(d.id)}
                   onChange={e => setDraft(e.target.checked ? [...draft, d.id] : draft.filter(id => id !== d.id))}/>
                 <span className="min-w-0 break-all">{d.title}<span className="block text-xs text-slate-500">{d.origin}</span></span>
@@ -83,7 +83,7 @@ export function DocumentScope({ spaces, selected, disabled, onChange }: Props) {
         {status === "ready" && unavailable && <p className="mb-2 text-amber-800">原选择中有文档已不可用，请清空后重新选择。</p>}
         <div className="flex items-center justify-between border-t border-slate-100 pt-3">
           <button type="button" className="text-slate-500" onClick={() => setDraft([])}>清空选择 ({draft.length}/50)</button>
-          <button type="button" className="rounded-lg bg-teal-700 px-4 py-2 text-white disabled:opacity-40"
+          <button type="button" className="rounded-lg bg-vela-700 px-4 py-2 text-white disabled:opacity-40"
             disabled={disabled || status !== "ready" || unavailable || !draft.length}
             onClick={() => { onChange(draft); close(); }}>仅查所选文档</button>
         </div>

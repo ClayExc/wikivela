@@ -74,7 +74,7 @@ export function SaveAnswerModal({
       <div className="w-full max-w-2xl bg-white rounded-2xl border border-slate-200 shadow-lg overflow-hidden flex flex-col max-h-[90vh]">
         <div className="px-5 py-3.5 border-b border-slate-200/80 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <BookmarkPlus className="w-4 h-4 text-teal-700" />
+            <BookmarkPlus className="w-4 h-4 text-vela-700" />
             <h3 className="text-sm font-semibold text-slate-900">保存为文档</h3>
           </div>
           <button
@@ -88,7 +88,7 @@ export function SaveAnswerModal({
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4">
-          <div className="rounded-xl border border-teal-200/80 bg-[#f7fbfa] px-3.5 py-2.5 text-xs text-slate-700 space-y-1">
+          <div className="rounded-xl border border-vela-200/80 bg-[#f7f9fd] px-3.5 py-2.5 text-xs text-slate-700 space-y-1">
             <div>
               目标知识库：<strong className="text-slate-900">{targetSpace.name}</strong>
             </div>
@@ -116,7 +116,7 @@ export function SaveAnswerModal({
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-vela-600 focus:outline-none"
             />
           </div>
 
@@ -132,7 +132,7 @@ export function SaveAnswerModal({
               rows={8}
               value={content}
               onChange={(e) => setContent(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-[13px] leading-relaxed focus:border-teal-600 focus:outline-none"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-[13px] leading-relaxed focus:border-vela-600 focus:outline-none"
             />
           </div>
 
@@ -149,7 +149,7 @@ export function SaveAnswerModal({
               value={tagsInput}
               onChange={(e) => setTagsInput(e.target.value)}
               placeholder="例如 整理笔记, 常见问题"
-              className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+              className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-vela-600 focus:outline-none"
             />
           </div>
 
@@ -173,7 +173,7 @@ export function SaveAnswerModal({
             <button
               type="submit"
               disabled={saving}
-              className="rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white px-4 py-2 text-xs font-medium cursor-pointer"
+              className="rounded-lg bg-vela-700 hover:bg-vela-800 disabled:opacity-60 text-white px-4 py-2 text-xs font-medium cursor-pointer"
             >
               {saving ? "保存中…" : "确认保存"}
             </button>

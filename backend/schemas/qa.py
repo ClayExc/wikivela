@@ -110,6 +110,7 @@ class ChatResponse(BaseModel):
 
 
 class SessionMessageView(BaseModel):
+    llm_verification_status: str | None = None
     message_id: str
     role: str
     content: str

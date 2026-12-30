@@ -101,7 +101,7 @@ export function WorkspaceSearch({ open, onClose, onSelect, spaces = [], onSelect
     onClick={e => { if (e.target === dialog.current) onClose(); }}
     className="mx-auto mt-[10dvh] w-[min(94vw,620px)] rounded-2xl bg-white text-slate-900 shadow-xl backdrop:bg-slate-900/30">
     <div className="flex items-center gap-3 border-b border-slate-100 px-5 py-4">
-      <Search size={18} className="text-teal-700" />
+      <Search size={18} className="text-vela-700" />
       <input ref={input} role="combobox" aria-label="查找关键词" aria-expanded={open}
         aria-controls="workspace-results" aria-activedescendant={count ? "hit-"+active : undefined}
         className="min-w-0 flex-1 text-sm outline-none" placeholder="搜索文档标题或正文" maxLength={200}
@@ -129,11 +129,11 @@ export function WorkspaceSearch({ open, onClose, onSelect, spaces = [], onSelect
           return <button key={doc ? item.doc_id : item.kb_id} id={"hit-"+i} type="button"
             role="option" aria-selected={active === i} onMouseMove={() => setActive(i)}
             onClick={() => choose(i)}
-            className="flex w-full items-start gap-3 rounded-lg px-3 py-3 text-left text-sm aria-selected:bg-teal-50">
-            {doc ? <FileText size={17} className="mt-0.5 text-teal-700"/> : <BookOpen size={17}/>}
+            className="flex w-full items-start gap-3 rounded-lg px-3 py-3 text-left text-sm aria-selected:bg-vela-50">
+            {doc ? <FileText size={17} className="mt-0.5 text-vela-700"/> : <BookOpen size={17}/>}
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium">{doc ? highlight(item.title, query) : item.name}</span>
-              {doc && <span className="text-xs text-teal-800">{item.kb_name}</span>}
+              {doc && <span className="text-xs text-vela-800">{item.kb_name}</span>}
               {doc && item.excerpt && <span className="mt-1 line-clamp-2 break-words text-xs text-slate-600">
                 {highlight(item.excerpt.replace(/^#{1,6}\s+[^\n]+\n/, "").trim() || item.excerpt, query)}
               </span>}

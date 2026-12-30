@@ -205,7 +205,7 @@ export function ProvenanceDrawer({
                 {chunkDetail?.kb_name && (
                   <>
                     <span>·</span>
-                    <span className="text-teal-800">{chunkDetail.kb_name}</span>
+                    <span className="text-vela-800">{chunkDetail.kb_name}</span>
                   </>
                 )}
                 {isHistorical && (
@@ -224,7 +224,7 @@ export function ProvenanceDrawer({
               </div>
 
               {chunkDetail && (
-                <div className="text-xs text-teal-900 bg-[#f3faf8] border border-teal-200/80 rounded-lg px-2.5 py-1.5 mt-1">
+                <div className="text-xs text-vela-900 bg-[#f4f6fc] border border-vela-200/80 rounded-lg px-2.5 py-1.5 mt-1">
                   定位：{chunkDetail.section_path}
                   {chunkDetail.location_label
                     ? ` · ${chunkDetail.location_label}`
@@ -256,7 +256,7 @@ export function ProvenanceDrawer({
                   <button
                     type="button"
                     onClick={() => void toggleFullSource()}
-                    className="inline-flex items-center gap-1 text-xs text-teal-700 hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-xs text-vela-700 hover:underline cursor-pointer"
                   >
                     <FileText className="w-3.5 h-3.5" />
                     {showFull ? "只看命中段落" : "展开完整原文"}
@@ -266,7 +266,7 @@ export function ProvenanceDrawer({
 
               {showFull && sourceDoc ? (
                 activeFormat === "md" || activeFormat === "txt" ? (
-                  <div className="rounded-xl border border-slate-200/90 bg-[#fafcfc] p-3 text-[12.5px] font-mono text-slate-800 overflow-x-auto leading-[1.7]">
+                  <div className="rounded-xl border border-slate-200/90 bg-[#fafbfe] p-3 wv-source-text text-slate-800 overflow-x-auto leading-[1.7]">
                     {sourceDoc.content.split("\n").map((line, idx) => {
                       const lineNo = idx + 1;
                       const highlighted =
@@ -278,7 +278,7 @@ export function ProvenanceDrawer({
                           key={lineNo}
                           className={`flex gap-3 px-1.5 rounded ${
                             highlighted
-                              ? "bg-teal-100/70 border-l-2 border-teal-700 text-slate-950"
+                              ? "bg-vela-100/70 border-l-2 border-vela-700 text-slate-950"
                               : ""
                           }`}
                         >
@@ -299,13 +299,13 @@ export function ProvenanceDrawer({
                       return (
                         <div
                           key={sec.chunk_id}
-                          className={`rounded-xl border p-3.5 text-[13px] space-y-1.5 ${
+                          className={`rounded-xl border p-3.5 wv-source-text space-y-1.5 ${
                             isHit
-                              ? "border-teal-400 bg-[#f3faf8]"
-                              : "border-slate-200/80 bg-[#fafcfc]"
+                              ? "border-vela-400 bg-[#f4f6fc]"
+                              : "border-slate-200/80 bg-[#fafbfe]"
                           }`}
                         >
-                          <div className="text-xs font-medium text-teal-800">
+                          <div className="text-xs font-medium text-vela-800">
                             {sec.location_label}
                             {sec.section_path ? ` · ${sec.section_path}` : ""}
                           </div>
@@ -318,7 +318,7 @@ export function ProvenanceDrawer({
                   </div>
                 )
               ) : chunkDetail ? (
-                <div className="rounded-xl border border-teal-200/90 bg-[#f7fbfa] p-4 text-[13px] text-slate-800 whitespace-pre-wrap leading-[1.75]">
+                <div className="rounded-xl border border-vela-200/90 bg-[#f7f9fd] p-4 wv-source-text text-slate-800 whitespace-pre-wrap leading-[1.75]">
                   {chunkDetail.parent_content}
                 </div>
               ) : null}

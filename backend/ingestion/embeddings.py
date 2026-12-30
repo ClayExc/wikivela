@@ -125,15 +125,20 @@ class OpenAICompatibleEmbedder:
         with httpx.Client(timeout=self.timeout) as client:
             resp = client.post(
                 f"{self.base_url}/embeddings",
-                headers={"Authorization": f"Bearer {self.api_key}"},
+                headers={"Authorization": f"Bearer {self.api_key}"} if self.api_key else {},
                 json={"model": self.model, "input": list(texts)},
             )
             resp.raise_for_status()
             payload = resp.json()
         rows = sorted(payload["data"], key=lambda item: item["index"])
+        if [row["index"] for row in rows] != list(range(len(texts))):
+            raise ValueError("向量服务返回的分块序号不完整")
         vectors: list[np.ndarray] = []
         for row in rows:
             arr = np.asarray(row["embedding"], dtype=np.float32)
+            if (arr.ndim != 1 or not arr.size or not np.isfinite(arr).all()
+                    or (vectors and vectors[0].shape != arr.shape)):
+                raise ValueError("向量服务返回的维度或数值无效")
             norm = float(np.linalg.norm(arr))
             if norm > 0:
                 arr /= norm
@@ -147,10 +152,14 @@ class OpenAICompatibleEmbedder:
 def build_embedder(settings: Settings) -> EmbeddingProvider:
     if settings.embedding_backend == "sentence_transformers":
         return SentenceTransformerEmbedder(settings.embedding_model)
-    if settings.embedding_backend == "openai_compatible" and settings.llm_configured:
+    if settings.embedding_backend == "openai_compatible":
+        separate = settings.embedding_base_url.strip()
+        base = separate or settings.chat_base_url.removesuffix("/chat/completions")
+        if not base:
+            raise ValueError("请设置 WIKIVELA_EMBEDDING_BASE_URL")
         return OpenAICompatibleEmbedder(
-            base_url=settings.llm_base_url,
-            api_key=settings.llm_api_key,
+            base_url=base,
+            api_key=settings.embedding_api_key if separate else (settings.embedding_api_key or settings.llm_api_key),
             model=settings.embedding_model,
             timeout=settings.llm_timeout_seconds,
         )

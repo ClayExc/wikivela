@@ -1,7 +1,86 @@
 @import "tailwindcss";
 
+@theme {
+  --color-vela-50: #eff3fd;
+  --color-vela-100: #e2e9f8;
+  --color-vela-200: #cdd8ef;
+  --color-vela-300: #a8bbe5;
+  --color-vela-400: #7b94cf;
+  --color-vela-500: #536fb3;
+  --color-vela-600: #39579a;
+  --color-vela-700: #233d70;
+  --color-vela-800: #1c315a;
+  --color-vela-900: #101f38;
+}
+
 :root {
   color-scheme: light;
+
+  /* 字体栈：拉丁与数字清晰，中文在 Noto Sans SC / 苹方 / 微软雅黑间平滑回退 */
+  --wv-font-sans:
+    "Inter",
+    "Segoe UI",
+    "Noto Sans SC",
+    "Noto Sans CJK SC",
+    "PingFang SC",
+    "Microsoft YaHei",
+    sans-serif;
+  --wv-font-mono:
+    ui-monospace,
+    SFMono-Regular,
+    "SF Mono",
+    "Cascadia Code",
+    Consolas,
+    "Liberation Mono",
+    Menlo,
+    monospace;
+
+  /* 双方共享排版字号与行高（rem 基准，1rem = 16px） */
+  --wv-title: 1.5rem;          /* 24px - 页面标题 */
+  --wv-title-line: 2rem;       /* 32px */
+  --wv-heading: 1rem;          /* 16px - 分组标题、知识库名称 */
+  --wv-heading-line: 1.5rem;   /* 24px */
+  --wv-ui: 0.875rem;           /* 14px - 导航、文档行、操作按钮 */
+  --wv-ui-line: 1.375rem;      /* 22px */
+  --wv-meta: 0.8125rem;        /* 13px - 日期、来源说明、次要状态 */
+  --wv-meta-line: 1.25rem;     /* 20px */
+  --wv-reading: 1rem;          /* 16px - 回答、原文、输入正文 */
+  --wv-reading-line: 1.75rem;  /* 28px */
+
+  /* 色彩体系：白底、浅灰侧栏、深墨正文、清晰次要文字、维拉墨蓝强调 */
+  --wv-bg: #ffffff;
+  --wv-sidebar-bg: #f6f7fa;
+  --wv-surface-subtle: #f7f8fb;
+  --wv-surface-hover: #eef1f7;
+  --wv-border: #e6e9ef;
+  --wv-border-strong: #d5dce7;
+
+  --wv-ink: #1c2637;
+  --wv-ink-secondary: #39475c;
+  --wv-ink-muted: #606c80;
+
+  --wv-accent: #233d70;
+  --wv-accent-hover: #172740;
+  --wv-accent-soft: #eff3fd;
+  --wv-accent-soft-hover: #e2e9f8;
+  --wv-accent-border: #cdd8ef;
+
+  --wv-danger: #c43642;
+  --wv-danger-soft: #fdf2f3;
+  --wv-danger-border: #f3cdd1;
+
+  --wv-warn: #a65c14;
+  --wv-warn-soft: #fdf6ec;
+  --wv-warn-border: #f1dab8;
+
+  /* 布局与圆角尺度 */
+  --wv-sidebar-width: 256px;
+  --wv-sidebar-collapsed: 64px;
+  --wv-reading-max-width: 46rem; /* 736px */
+  --wv-row-min-height: 3.25rem;  /* 52px */
+  --wv-radius-sm: 0.5rem;
+  --wv-radius-md: 0.75rem;
+  --wv-radius-lg: 1rem;
 }
 
 html,
@@ -9,26 +88,170 @@ body,
 #root {
   height: 100%;
   overflow-x: hidden;
-  background-color: #ffffff;
-  color: #1e293b;
+  background-color: var(--wv-bg);
+  color: var(--wv-ink);
 }
 
 body {
   margin: 0;
-  font-family:
-    "Inter",
-    "PingFang SC",
-    "Microsoft YaHei",
-    -apple-system,
-    BlinkMacSystemFont,
-    sans-serif;
+  font-family: var(--wv-font-sans);
+  font-size: var(--wv-ui);
+  line-height: var(--wv-ui-line);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
-/* 统一键盘焦点可视轮廓，兼顾浅色工作台美观与可访问性 */
+/* 表单控件与按钮继承统一字体栈 */
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+code,
+pre,
+kbd,
+samp {
+  font-family: var(--wv-font-mono);
+}
+
+/* 语义化排版与控件基元置于 @layer components，确保 Tailwind 响应式工具类（如 hidden md:inline-flex）优先生效 */
+@layer components {
+  .wv-title {
+    font-size: var(--wv-title);
+    line-height: var(--wv-title-line);
+    font-weight: 600;
+    color: var(--wv-ink);
+    letter-spacing: -0.015em;
+  }
+
+  .wv-heading {
+    font-size: var(--wv-heading);
+    line-height: var(--wv-heading-line);
+    font-weight: 600;
+    color: var(--wv-ink);
+  }
+
+  .wv-ui {
+    font-size: var(--wv-ui);
+    line-height: var(--wv-ui-line);
+    color: var(--wv-ink);
+  }
+
+  .wv-meta {
+    font-size: var(--wv-meta);
+    line-height: var(--wv-meta-line);
+    color: var(--wv-ink-muted);
+  }
+
+  .wv-reading {
+    font-size: var(--wv-reading);
+    line-height: var(--wv-reading-line);
+    color: var(--wv-ink);
+  }
+
+  .wv-btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    min-height: 2.375rem;
+    padding: 0.45rem 0.95rem;
+    border-radius: var(--wv-radius-md);
+    background-color: var(--wv-accent);
+    color: #ffffff;
+    font-size: var(--wv-ui);
+    line-height: var(--wv-ui-line);
+    font-weight: 500;
+    transition: background-color 150ms ease, opacity 150ms ease;
+    cursor: pointer;
+  }
+
+  .wv-btn-primary:hover:not(:disabled) {
+    background-color: var(--wv-accent-hover);
+  }
+
+  .wv-btn-primary:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+  }
+
+  .wv-btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    min-height: 2.375rem;
+    padding: 0.45rem 0.85rem;
+    border-radius: var(--wv-radius-md);
+    border: 1px solid var(--wv-border-strong);
+    background-color: var(--wv-bg);
+    color: var(--wv-ink);
+    font-size: var(--wv-ui);
+    line-height: var(--wv-ui-line);
+    font-weight: 500;
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+    cursor: pointer;
+  }
+
+  .wv-btn-secondary:hover:not(:disabled) {
+    background-color: var(--wv-surface-subtle);
+    border-color: #b4bfd2;
+  }
+
+  .wv-btn-secondary:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+  }
+
+  .wv-btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    min-height: 2.125rem;
+    padding: 0.35rem 0.65rem;
+    border-radius: var(--wv-radius-sm);
+    color: var(--wv-ink-secondary);
+    font-size: var(--wv-ui);
+    line-height: var(--wv-ui-line);
+    font-weight: 400;
+    transition: background-color 150ms ease, color 150ms ease;
+    cursor: pointer;
+  }
+
+  .wv-btn-ghost:hover:not(:disabled) {
+    background-color: var(--wv-surface-hover);
+    color: var(--wv-ink);
+  }
+
+  .wv-input {
+    min-height: 2.375rem;
+    border-radius: var(--wv-radius-md);
+    border: 1px solid var(--wv-border-strong);
+    background-color: var(--wv-bg);
+    color: var(--wv-ink);
+    font-size: var(--wv-ui);
+    line-height: var(--wv-ui-line);
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+  }
+
+  .wv-input::placeholder {
+    color: var(--wv-ink-muted);
+  }
+
+  .wv-input:focus {
+    outline: none;
+    border-color: var(--wv-accent);
+    box-shadow: 0 0 0 3px rgba(58, 84, 159, 0.12);
+  }
+}
+
+/* 统一键盘焦点可视轮廓 */
 :where(button, a, input, select, textarea, [tabindex]):focus-visible {
-  outline: 2px solid rgba(15, 118, 110, 0.45);
+  outline: 2px solid rgba(58, 84, 159, 0.48);
   outline-offset: 2px;
 }
 
@@ -39,7 +262,7 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background-color: #cbd5e1;
+  background-color: #cbd3df;
   border-radius: 9999px;
 }
 

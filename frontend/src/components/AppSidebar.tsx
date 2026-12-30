@@ -61,22 +61,24 @@ export function AppSidebar({
 
   function renderExpandedRail(isMobileDrawer: boolean) {
     return (
-      <div className="flex h-full flex-col bg-[#f6f9f8] text-slate-800 select-none">
+      <div className="flex h-full flex-col bg-[var(--wv-sidebar-bg)] text-[var(--wv-ink)] select-none">
         {/* 品牌与收起/关闭按钮 */}
-        <div className="flex items-center justify-between px-3.5 pt-3.5 pb-2.5">
+        <div className="flex items-center justify-between px-4 pt-4 pb-3">
           <button
             type="button"
             onClick={() => {
               onOpenLibraries();
               if (isMobileDrawer) onCloseMobile();
             }}
-            className="flex items-center gap-2.5 text-left cursor-pointer rounded-lg px-1 py-0.5 hover:bg-slate-200/40 transition-colors"
+            className="flex items-center gap-2.5 text-left cursor-pointer rounded-lg px-1 py-0.5 hover:bg-[var(--wv-surface-hover)] transition-colors"
           >
             <BrandMark size={26} />
-            <span className="text-[15px] font-bold tracking-tight text-[#143638]">
+            <span className="text-[16px] leading-6 font-semibold tracking-tight text-[#101f38]">
               WikiVela
             </span>
-            <span className="text-xs text-teal-800">维拉</span>
+            <span className="wv-meta text-[var(--wv-accent)] font-medium">
+              维拉
+            </span>
           </button>
 
           {isMobileDrawer ? (
@@ -84,7 +86,7 @@ export function AppSidebar({
               type="button"
               onClick={onCloseMobile}
               aria-label="关闭侧栏"
-              className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/60 hover:text-slate-900 cursor-pointer"
+              className="p-2 rounded-lg text-[var(--wv-ink-muted)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -94,15 +96,15 @@ export function AppSidebar({
               onClick={onToggleCollapsed}
               aria-label="收起侧栏"
               title="收起侧栏"
-              className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/60 hover:text-slate-900 transition-colors cursor-pointer"
+              className="p-2 rounded-lg text-[var(--wv-ink-muted)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)] transition-colors cursor-pointer"
             >
               <PanelLeftClose className="w-4 h-4" />
             </button>
           )}
         </div>
 
-        {/* 核心入口：新对话、搜索、知识库 */}
-        <div className="px-3 pb-3 space-y-1.5">
+        {/* 核心入口：新对话（主强调）、查找文档、知识库 */}
+        <div className="px-3 pb-3 space-y-1">
           <button
             type="button"
             onClick={() => {
@@ -110,13 +112,11 @@ export function AppSidebar({
               if (isMobileDrawer) onCloseMobile();
             }}
             aria-current={isFreshChat ? "page" : undefined}
-            className={`w-full inline-flex items-center justify-center gap-2 rounded-xl text-[13px] font-medium px-3 py-2.5 transition-colors cursor-pointer ${
-              isFreshChat
-                ? "bg-teal-800 text-white shadow-xs ring-2 ring-teal-700/20"
-                : "bg-teal-700 hover:bg-teal-800 text-white"
+            className={`wv-btn-primary w-full mb-1.5 ${
+              isFreshChat ? "ring-2 ring-[#233d70]/20" : ""
             }`}
           >
-            <MessageSquarePlus className="w-4 h-4" />
+            <MessageSquarePlus className="w-4 h-4 shrink-0" />
             新对话
           </button>
 
@@ -126,13 +126,13 @@ export function AppSidebar({
               if (isMobileDrawer) onCloseMobile();
               onOpenSearch(e.currentTarget);
             }}
-            className="w-full flex items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-white hover:border-teal-400/80 px-3 py-2 text-[13px] text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+            className="w-full min-h-[40px] flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)] transition-colors cursor-pointer"
           >
-            <span className="inline-flex items-center gap-2 min-w-0">
-              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span className="inline-flex items-center gap-2.5 min-w-0">
+              <Search className="w-4 h-4 text-[var(--wv-ink-muted)] shrink-0" />
               <span className="truncate">查找文档</span>
             </span>
-            <kbd className="hidden sm:inline-block rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-sans text-slate-400 shrink-0">
+            <kbd className="hidden sm:inline-block rounded-md bg-white/80 px-1.5 py-0.5 text-[12px] leading-4 text-[var(--wv-ink-muted)] shrink-0">
               {shortcutLabel}
             </kbd>
           </button>
@@ -144,34 +144,36 @@ export function AppSidebar({
               if (isMobileDrawer) onCloseMobile();
             }}
             aria-current={activeView === "libraries" ? "page" : undefined}
-            className={`w-full flex items-center justify-between rounded-xl px-3 py-2 text-[13px] font-medium transition-colors cursor-pointer ${
+            className={`w-full min-h-[40px] flex items-center justify-between rounded-xl px-3 py-2 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] transition-colors cursor-pointer ${
               activeView === "libraries"
-                ? "bg-teal-50 text-teal-900 ring-1 ring-teal-200/85"
-                : "text-slate-700 hover:bg-slate-200/50"
+                ? "bg-[var(--wv-accent-soft)] text-[var(--wv-accent)] font-medium"
+                : "text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)]"
             }`}
           >
-            <span className="inline-flex items-center gap-2">
-              <BookMarked className="w-4 h-4 text-teal-700" />
+            <span className="inline-flex items-center gap-2.5">
+              <BookMarked
+                className={`w-4 h-4 shrink-0 ${
+                  activeView === "libraries"
+                    ? "text-[var(--wv-accent)]"
+                    : "text-[var(--wv-ink-muted)]"
+                }`}
+              />
               知识库
             </span>
             {spacesCount > 0 && (
-              <span className="text-[11px] text-slate-500 tabular-nums">
-                {spacesCount}
-              </span>
+              <span className="wv-meta tabular-nums">{spacesCount}</span>
             )}
           </button>
         </div>
 
-        <div className="mx-3 border-t border-slate-200/80" />
+        <div className="mx-3 border-t border-[var(--wv-border)]" />
 
         {/* 最近会话 + 标题筛选 */}
-        <div className="flex-1 min-h-0 flex flex-col px-3 pt-3 pb-2">
-          <div className="px-2 pb-1.5 flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-slate-400">
-              最近会话
-            </span>
+        <div className="flex-1 min-h-0 flex flex-col px-3 pt-3.5 pb-2">
+          <div className="px-2 pb-2 flex items-center justify-between gap-2">
+            <span className="wv-meta font-medium">最近会话</span>
             {sessions.length > 0 && (
-              <span className="text-[11px] text-slate-400 tabular-nums">
+              <span className="wv-meta tabular-nums">
                 {filteredSessions.length}
               </span>
             )}
@@ -179,23 +181,23 @@ export function AppSidebar({
 
           {sessions.length > 0 && (
             <div className="relative mb-2">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-[var(--wv-ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 aria-label="筛选会话标题"
                 value={sessionFilter}
                 onChange={(e) => setSessionFilter(e.target.value)}
                 placeholder="筛选会话标题…"
-                className="w-full rounded-lg border border-slate-200/90 bg-white/90 pl-8 pr-7 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none"
+                className="w-full min-h-[36px] rounded-lg border border-[var(--wv-border-strong)] bg-white pl-8 pr-7 py-1.5 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] text-[var(--wv-ink)] placeholder:text-[var(--wv-ink-muted)] focus:border-[var(--wv-accent)] focus:outline-none"
               />
               {sessionFilter && (
                 <button
                   type="button"
                   onClick={() => setSessionFilter("")}
                   aria-label="清空会话筛选"
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded text-[var(--wv-ink-muted)] hover:text-[var(--wv-ink)] cursor-pointer"
                 >
-                  <X className="w-3 h-3" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
@@ -203,14 +205,14 @@ export function AppSidebar({
 
           <div className="flex-1 overflow-y-auto space-y-0.5 pr-0.5">
             {sessions.length === 0 ? (
-              <p className="px-2 py-1.5 text-xs text-slate-400">暂无最近会话</p>
+              <p className="px-2 py-1.5 wv-meta">暂无最近会话</p>
             ) : filteredSessions.length === 0 ? (
-              <div className="px-2 py-3 text-xs text-slate-400 space-y-1.5">
+              <div className="px-2 py-3 wv-meta space-y-1.5">
                 <p>未找到匹配的会话</p>
                 <button
                   type="button"
                   onClick={() => setSessionFilter("")}
-                  className="text-teal-700 hover:underline cursor-pointer"
+                  className="text-[var(--wv-accent)] hover:underline cursor-pointer"
                 >
                   清空筛选
                 </button>
@@ -222,10 +224,10 @@ export function AppSidebar({
                 return (
                   <div
                     key={s.session_id}
-                    className={`group flex items-center justify-between gap-1 rounded-lg px-2.5 py-2 text-[13px] transition-colors ${
+                    className={`group min-h-[38px] flex items-center justify-between gap-1 rounded-xl px-3 py-2 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] transition-colors ${
                       isActive
-                        ? "bg-white text-teal-900 ring-1 ring-slate-200/90 font-medium shadow-2xs"
-                        : "text-slate-700 hover:bg-slate-200/50"
+                        ? "bg-white text-[var(--wv-accent)] font-medium shadow-[0_1px_2px_rgba(28,38,55,0.06)]"
+                        : "text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)]"
                     }`}
                   >
                     <button
@@ -247,7 +249,7 @@ export function AppSidebar({
                         onDeleteSession(s.session_id);
                       }}
                       aria-label={`删除会话 ${s.title}`}
-                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 text-slate-400 hover:text-rose-600 transition-opacity cursor-pointer shrink-0"
+                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded text-[var(--wv-ink-muted)] hover:text-[var(--wv-danger)] transition-opacity cursor-pointer shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -259,22 +261,22 @@ export function AppSidebar({
         </div>
 
         {/* 底部账户区 */}
-        <div className="mt-auto border-t border-slate-200/80 px-3 py-3">
+        <div className="mt-auto border-t border-[var(--wv-border)] px-3 py-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-full bg-[#dff1ec] text-[#143638] text-xs font-semibold flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-full bg-[#e3eafa] text-[#101f38] text-[length:var(--wv-ui)] font-semibold flex items-center justify-center shrink-0">
                 {initial}
               </div>
-              <div className="min-w-0 leading-tight">
+              <div className="min-w-0">
                 <div
                   title={user.display_name}
-                  className="text-[13px] font-medium text-slate-900 truncate"
+                  className="text-[length:var(--wv-ui)] leading-5 font-medium text-[var(--wv-ink)] truncate"
                 >
                   {user.display_name}
                 </div>
                 <div
                   title={user.department}
-                  className="text-[11px] text-slate-500 truncate"
+                  className="wv-meta truncate"
                 >
                   {user.department}
                   {user.system_role === "admin" ? " · 管理员" : ""}
@@ -285,7 +287,7 @@ export function AppSidebar({
               type="button"
               onClick={onLogout}
               title="退出并切换账号"
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 transition-colors shrink-0 cursor-pointer"
+              className="wv-btn-ghost px-2.5 py-1.5 text-[length:var(--wv-meta)] shrink-0"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>切换</span>
@@ -298,13 +300,13 @@ export function AppSidebar({
 
   function renderCollapsedRail() {
     return (
-      <div className="flex h-full flex-col items-center bg-[#f6f9f8] py-3.5 text-slate-700 select-none">
+      <div className="flex h-full flex-col items-center bg-[var(--wv-sidebar-bg)] py-4 text-[var(--wv-ink-secondary)] select-none">
         <button
           type="button"
           onClick={onOpenLibraries}
           title="WikiVela 维拉 · 知识库"
           aria-label="回到知识库首页"
-          className="rounded-lg p-1 hover:bg-slate-200/50 transition-colors cursor-pointer"
+          className="rounded-lg p-1 hover:bg-[var(--wv-surface-hover)] transition-colors cursor-pointer"
         >
           <BrandMark size={26} />
         </button>
@@ -314,12 +316,12 @@ export function AppSidebar({
           onClick={onToggleCollapsed}
           aria-label="展开侧栏"
           title="展开侧栏"
-          className="mt-2.5 p-2 rounded-xl text-slate-500 hover:bg-slate-200/60 hover:text-slate-900 transition-colors cursor-pointer"
+          className="mt-2.5 p-2 rounded-xl text-[var(--wv-ink-muted)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)] transition-colors cursor-pointer"
         >
           <PanelLeftOpen className="w-4 h-4" />
         </button>
 
-        <div className="my-3 w-7 border-t border-slate-200/80" />
+        <div className="my-3 w-7 border-t border-[var(--wv-border)]" />
 
         <div className="flex flex-col items-center gap-2">
           <button
@@ -328,7 +330,7 @@ export function AppSidebar({
             aria-label="新对话"
             title="新对话"
             aria-current={isFreshChat ? "page" : undefined}
-            className="w-10 h-10 rounded-xl bg-teal-700 hover:bg-teal-800 text-white flex items-center justify-center transition-colors cursor-pointer"
+            className="w-10 h-10 rounded-xl bg-[var(--wv-accent)] hover:bg-[var(--wv-accent-hover)] text-white flex items-center justify-center transition-colors cursor-pointer"
           >
             <MessageSquarePlus className="w-4 h-4" />
           </button>
@@ -338,7 +340,7 @@ export function AppSidebar({
             onClick={(e) => onOpenSearch(e.currentTarget)}
             aria-label="查找文档"
             title={`查找文档（${shortcutLabel}）`}
-            className="w-10 h-10 rounded-xl border border-slate-200/90 bg-white hover:border-teal-400 text-slate-600 hover:text-teal-800 flex items-center justify-center transition-colors cursor-pointer"
+            className="w-10 h-10 rounded-xl text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)] flex items-center justify-center transition-colors cursor-pointer"
           >
             <Search className="w-4 h-4" />
           </button>
@@ -351,18 +353,18 @@ export function AppSidebar({
             aria-current={activeView === "libraries" ? "page" : undefined}
             className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
               activeView === "libraries"
-                ? "bg-teal-50 text-teal-800 ring-1 ring-teal-200"
-                : "text-slate-600 hover:bg-slate-200/60"
+                ? "bg-[var(--wv-accent-soft)] text-[var(--wv-accent)]"
+                : "text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)]"
             }`}
           >
             <BookMarked className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="mt-auto flex flex-col items-center gap-2 pt-3 border-t border-slate-200/80 w-full">
+        <div className="mt-auto flex flex-col items-center gap-2 pt-3 border-t border-[var(--wv-border)] w-full">
           <div
             title={`${user.display_name}（${user.department}）`}
-            className="w-8 h-8 rounded-full bg-[#dff1ec] text-[#143638] text-xs font-semibold flex items-center justify-center"
+            className="w-9 h-9 rounded-full bg-[#e3eafa] text-[#101f38] text-[length:var(--wv-ui)] font-semibold flex items-center justify-center"
           >
             {initial}
           </div>
@@ -371,7 +373,7 @@ export function AppSidebar({
             onClick={onLogout}
             aria-label="切换账号"
             title="退出并切换账号"
-            className="w-9 h-9 rounded-lg text-slate-500 hover:bg-slate-200/60 hover:text-slate-900 flex items-center justify-center transition-colors cursor-pointer"
+            className="w-9 h-9 rounded-lg text-[var(--wv-ink-muted)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)] flex items-center justify-center transition-colors cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
           </button>
@@ -385,8 +387,10 @@ export function AppSidebar({
       <aside
         aria-label="主侧栏"
         data-collapsed={collapsed ? "true" : "false"}
-        className={`hidden md:flex shrink-0 border-r border-slate-200/80 flex-col h-full transition-[width] duration-200 ${
-          collapsed ? "w-[64px]" : "w-[260px]"
+        className={`hidden md:flex shrink-0 border-r border-[var(--wv-border)] flex-col h-full transition-[width] duration-200 ${
+          collapsed
+            ? "w-[var(--wv-sidebar-collapsed)]"
+            : "w-[var(--wv-sidebar-width)]"
         }`}
       >
         {collapsed ? renderCollapsedRail() : renderExpandedRail(false)}
@@ -399,14 +403,14 @@ export function AppSidebar({
           aria-label="导航菜单"
           className="fixed inset-0 z-40 md:hidden flex"
         >
-          <div className="w-[280px] max-w-[85vw] h-full border-r border-slate-200 shadow-xl">
+          <div className="w-[280px] max-w-[85vw] h-full border-r border-[var(--wv-border)] shadow-lg">
             {renderExpandedRail(true)}
           </div>
           <button
             type="button"
             aria-label="关闭侧栏遮罩"
             onClick={onCloseMobile}
-            className="flex-1 bg-slate-900/25"
+            className="flex-1 bg-[#1c2637]/25"
           />
         </div>
       )}

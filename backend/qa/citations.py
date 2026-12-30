@@ -11,8 +11,8 @@ import re
 from dataclasses import dataclass, field
 
 
-_CITATION_PATTERN = re.compile(r"\[(\d+)\]")
-_PARTIAL_CITATION_PATTERN = re.compile(r"\[\d*$")
+_CITATION_PATTERN = re.compile(r"`+|~{3,}|\[(\d+)\]")
+_PARTIAL_CITATION_PATTERN = re.compile(r"(?:\[\d*|[`]+|~+)\Z")
 
 
 @dataclass(frozen=True)
@@ -28,26 +28,9 @@ class CitationValidation:
 
 
 def validate_citations(answer: str, source_count: int) -> CitationValidation:
-    total = 0
-    valid = 0
-    removed: list[int] = []
-
-    def replace(match: re.Match[str]) -> str:
-        nonlocal total, valid
-        total += 1
-        number = int(match.group(1))
-        if 1 <= number <= source_count:
-            valid += 1
-            return match.group(0)
-        removed.append(number)
-        return ""
-
-    return CitationValidation(
-        answer=_CITATION_PATTERN.sub(replace, answer),
-        total=total,
-        valid=valid,
-        removed_numbers=removed,
-    )
+    stream = CitationStreamFilter(source_count)
+    stream.feed(answer)
+    return stream.finish()[1]
 
 
 class CitationStreamFilter:
@@ -56,12 +39,22 @@ class CitationStreamFilter:
     def __init__(self, source_count: int):
         self.source_count = source_count
         self._pending = ""
+        self._code = ""
         self._total = 0
         self._valid = 0
         self._removed: list[int] = []
         self._answer_parts: list[str] = []
 
     def _replace(self, match: re.Match[str]) -> str:
+        raw = match.group(0)
+        if match.group(1) is None:
+            if not self._code:
+                self._code = raw
+            elif raw == self._code or (len(self._code) >= 3 and raw.startswith(self._code)):
+                self._code = ""
+            return raw
+        if self._code:
+            return raw
         self._total += 1
         number = int(match.group(1))
         if 1 <= number <= self.source_count:

@@ -1,9 +1,4 @@
-"""轻量 OpenAI 兼容大模型客户端（基于 httpx，零重型框架依赖）。
-
-未配置 ``WIKIVELA_LLM_API_KEY / BASE_URL / MODEL`` 时不触发任何外网请求，
-系统自动以诚实的「检索预览」模式运行。
-"""
-
+"""流式 Chat Completions。只将最终回答交给引用解析器。"""
 from __future__ import annotations
 
 import json
@@ -14,6 +9,58 @@ import httpx
 from backend.core.config import Settings
 
 
+def _visible(parts: Iterator[str]) -> Iterator[str]:
+    # MiniMax 等模型可在 content 内返回跨分片的思考区段。
+    hidden = False
+    buf = ""
+    for part in parts:
+        buf += part
+        while buf:
+            marker = "</think>" if hidden else "<think>"
+            if marker in buf:
+                prefix, buf = buf.split(marker, 1)
+                if prefix and not hidden:
+                    yield prefix
+                hidden = not hidden
+                continue
+            pos = buf.rfind("<")
+            end = pos if pos >= 0 and marker.startswith(buf[pos:]) else len(buf)
+            if end and not hidden:
+                yield buf[:end]
+            buf = buf[end:]
+            break
+    if hidden:
+        raise ValueError("模型未完成思考区段")
+    if buf:
+        yield buf
+
+
+def _content(resp: httpx.Response) -> Iterator[str]:
+    finished = False
+    for line in resp.iter_lines():
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            return
+        chunk = json.loads(data)
+        if chunk.get("error"):
+            raise ValueError("模型返回错误")
+        choices = chunk.get("choices") or []
+        if not choices:
+            continue
+        first = choices[0]
+        reason = first.get("finish_reason")
+        if reason and reason != "stop":
+            raise ValueError("回答被截断或未正常结束")
+        finished |= reason == "stop"
+        text = (first.get("delta") or {}).get("content")
+        if isinstance(text, str) and text:
+            yield text
+    if not finished:
+        raise ValueError("模型连接提前关闭")
+
+
 class OpenAICompatibleLLMClient:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -22,48 +69,26 @@ class OpenAICompatibleLLMClient:
     def configured(self) -> bool:
         return self.settings.llm_configured
 
-    def stream_chat(
-        self,
-        *,
-        system_prompt: str,
-        user_prompt: str,
-    ) -> Iterator[str]:
-        """以 SSE 流式读取 OpenAI 兼容接口的增量文本。"""
-
+    def stream_chat(self, *, system_prompt: str, user_prompt: str) -> Iterator[str]:
         if not self.configured:
             raise RuntimeError("未配置大模型接口参数")
-
-        url = f"{self.settings.llm_base_url.rstrip('/')}/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {self.settings.llm_api_key}",
-            "Content-Type": "application/json",
-        }
+        cfg = self.settings
+        base = cfg.chat_base_url
+        url = base if base.endswith("/chat/completions") else base + "/chat/completions"
+        headers = {"Accept": "text/event-stream"}
+        if cfg.llm_api_key.strip():
+            headers["Authorization"] = "Bearer " + cfg.llm_api_key.strip()
         payload = {
-            "model": self.settings.llm_model,
-            "temperature": 0.1,
-            "stream": True,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
+            "model": cfg.llm_model.strip(), "stream": True,
+            "messages": [{"role": "system", "content": system_prompt},
+                         {"role": "user", "content": user_prompt}],
         }
-        with httpx.Client(timeout=self.settings.llm_timeout_seconds) as client:
+        with httpx.Client(timeout=cfg.llm_timeout_seconds) as client:
             with client.stream("POST", url, headers=headers, json=payload) as resp:
                 resp.raise_for_status()
-                for line in resp.iter_lines():
-                    if not line or not line.startswith("data:"):
-                        continue
-                    data = line[5:].strip()
-                    if data == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data)
-                    except json.JSONDecodeError:
-                        continue
-                    choices = chunk.get("choices") or []
-                    if not choices:
-                        continue
-                    delta = choices[0].get("delta") or {}
-                    text = delta.get("content")
-                    if text:
-                        yield str(text)
+                visible = False
+                for part in _visible(_content(resp)):
+                    visible |= bool(part.strip())
+                    yield part
+                if not visible:
+                    raise ValueError("模型未返回有效正文")

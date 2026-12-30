@@ -53,6 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "embedding_backend": container.embedder.backend_name,
             "is_neural_embedding": container.embedder.is_neural,
             "llm_configured": cfg.llm_configured,
+            "llm_provider": cfg.llm_provider,
             "response_mode": (
                 "llm_grounded" if cfg.llm_configured else "retrieval_preview"
             ),

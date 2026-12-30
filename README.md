@@ -3,31 +3,30 @@
 </p>
 
 <p align="center">
-  <a href="#项目介绍">项目介绍</a>　·　<a href="#快速开始">快速开始</a>　·　<a href="#使用知识库">使用知识库</a>　·　<a href="#接入模型">接入模型</a>　·　<a href="#开发与评测">开发与评测</a>
+  <a href="#项目介绍">项目介绍</a> · <a href="#快速开始">快速开始</a> · <a href="#功能概览">功能概览</a> · <a href="#模型接入">模型接入</a> · <a href="#数据源与格式">数据源与格式</a> · <a href="#开发与评测">开发与评测</a>
 </p>
 
 ## 项目介绍
 
-**WikiVela（维拉）** 是一款面向团队的智能知识库。把散落在文档里的经验汇集起来，让每位成员都能用自己的话提问，从团队已有的资料中找到答案。
+**WikiVela（维拉）** 是面向团队的知识管理与智能问答平台。你可以将本地文件和外部平台的资料汇集到知识库，跨库搜索、与文档对话，再把有价值的回答整理成团队可以继续使用的文档。
 
-- **查资料**　按 <kbd>Ctrl</kbd> + <kbd>K</kbd>（Mac 使用 <kbd>⌘</kbd> + <kbd>K</kbd>），从有权访问的知识库中查找标题、文件名或正文。用方向键选择结果，按回车打开原文。
-- **提问**　可以跨库提问，也可以在输入框上方点「指定文档」，只查选中的几份资料。重开对话时保留选择，点「恢复全库」即可取消限制。
-- **看原文**　展开引用，查看来源文档、版本和对应段落。几份资料说法不同时，可以逐一核对。
-- **与团队共享**　把资料开放给团队，或只邀请指定成员。成员可以阅读和提问，管理者可以维护资料、调整访问范围。
+![维拉知识库工作台](./docs/workspace-images/desktop.png)
 
-不配置大模型也能使用。维拉会先显示检索到的原文摘录，方便你检查资料是否齐全。接入对话模型后，可以根据这些资料生成带引用的回答。
+**查找资料**　只记得文档中的一句话？按 <kbd>Ctrl</kbd> + <kbd>K</kbd>（Mac 使用 <kbd>⌘</kbd> + <kbd>K</kbd>）搜索标题、文件名或正文，按回车打开匹配段落。
 
-![维拉工作台，展示最近更新和团队知识库](./docs/workspace-images/desktop.png)
+**与文档对话**　选择一个或多个知识库，也可以只围绕指定文档提问。点开引用，在回答旁边阅读原文。需要深入了解时，选「只问这份文档」继续追问。
+
+**整理与共享**　将回答编辑后保存为文档，附上参考来源。同事可以在知识库中找到这份文档，也可以直接向它提问。
 
 <details>
-<summary>查看跨库搜索、原文预览与移动端界面</summary>
+<summary>浏览跨库搜索、引用预览与手机界面</summary>
 
-![在不同知识库中查找正文](./docs/workspace-images/search.png)
-![直接打开命中段落](./docs/workspace-images/preview.png)
+![查找文档](./docs/workspace-images/search.png)
+![原文预览](./docs/workspace-images/preview.png)
 
-<img src="./docs/workspace-images/mobile.png" alt="手机上的知识库首页" width="320">
+<img src="./docs/workspace-images/mobile.png" width="42%" alt="移动端工作台">　<img src="./docs/workspace-images/answer390.png" width="42%" alt="移动端回答与引用">
 
-以上界面使用本地示例资料。首页按内容更新时间列出最近五份可用文档。
+截图使用合成资料。右侧回答由本地测试服务提供，用于展示 Markdown 阅读效果。
 
 </details>
 
@@ -44,7 +43,7 @@ uv venv --python 3.11 .venv
 uv pip install --python .\.venv\Scripts\python.exe -r requirements-dev.txt
 ```
 
-**想先体验一下？** 用独立目录加载示例账号和知识库。
+**使用示例资料**　在独立目录中创建演示账号和知识库。默认使用本地检索预览，不需要模型密钥。
 
 ```powershell
 $env:WIKIVELA_DATA_DIR = "./data/demo"
@@ -55,11 +54,10 @@ $env:WIKIVELA_DATA_DIR = "./data/demo"
 <details>
 <summary>从空库开始，使用自己的资料</summary>
 
-如果你不需要示例数据，安装依赖后直接运行下面的命令。首次创建管理员时，按提示输入密码。已有账号的库可以跳过第二行。
+使用新的数据目录启动后端，在登录页创建首个管理员。也可提前运行 `python -m scripts.bootstrap_admin --username owner`。
 
 ```powershell
 $env:WIKIVELA_DATA_DIR = "./data/team"
-.\.venv\Scripts\python.exe -m scripts.bootstrap_admin --username owner
 .\.venv\Scripts\python.exe run.py
 ```
 
@@ -81,16 +79,48 @@ npm run dev
 
 > 演示账号使用公开的示例凭据，只适合本机体验。请勿将演示环境暴露到公网或导入真实内部资料。
 
-## 使用知识库
+## 功能概览
 
-| 想做什么 | 从哪里开始 |
+| 能力 | 使用方式 |
 | --- | --- |
-| 导入第一份资料 | 进入知识库，上传一份有标题和正文的 Markdown 文件。普通文档可以直接上传，无需填写额外字段。 |
-| 在资料中找答案 | 选中要查询的知识库，输入问题。点击引用编号查看原文，继续提问时可以保留当前范围。 |
-| 更新已有内容 | 查看文档版本和处理状态。如果解析失败，先查看原因，修正文件后重试。 |
-| 限定共享范围 | 创建受限知识库，添加成员并指定角色。撤销权限后，依赖受限文档的历史回答会隐藏。 |
+| 知识库 | 创建共享或受限知识库，邀请成员，分配阅读与管理权限 |
+| 文档管理 | 批量上传、按标签筛选、查看解析状态，更新文档或重试失败项 |
+| 检索 | 使用关键词与向量混合检索，跨库查找或限定到一组文档 |
+| 多轮问答 | 流式生成、指定来源追问、恢复会话、资料不明确时提示选择 |
+| 阅读 | 按版本归并引用，逐段打开原文。回答支持表格、代码、标题与列表 |
+| 知识复用 | 将回答整理为同库文档，保留来源并重新索引 |
 
-**格式支持**　可导入 Markdown、UTF-8 纯文本、文字型 PDF 和 Word（DOCX）。纯图片扫描件需要先转成可检索的文字。
+## 模型接入
+
+| 使用方式 | 对话服务预设 |
+| --- | --- |
+| 云端 API | OpenAI、DeepSeek、Qwen（阿里云）、智谱、腾讯混元、Gemini、MiniMax、NVIDIA |
+| 本地与网关 | Ollama、LiteLLM、自定义 OpenAI 兼容地址 |
+
+在项目根目录的 `.env` 设置服务商与模型。下面使用本机已运行的 Ollama，模型名替换为本地已安装的名称。
+
+```dotenv
+WIKIVELA_LLM_PROVIDER=ollama
+WIKIVELA_LLM_MODEL=your-local-model
+```
+
+运行 `.\.venv\Scripts\python.exe -m scripts.check_model` 发送一条固定短问题测试连接，然后重启后端。使用云服务时还需配置密钥，问题和检索到的相关段落会发送给服务商。
+
+预设共用 Chat Completions 流式协议。模型可用性取决于账号和接入区域。对话和向量服务可以分别配置，详见 [模型配置与连接测试](./docs/MODELS.md)。
+
+## 数据源与格式
+
+| 来源 | 可导入内容 |
+| --- | --- |
+| 本地文件 | Markdown、UTF-8 纯文本、文字型 PDF、Word（DOCX） |
+| 飞书知识库 | 指定空间及子节点中的新版文档和支持下载的文件 |
+| 飞书云盘 | 指定文件夹及其子目录中的新版文档和普通文件 |
+| Confluence Cloud | 指定空间中的页面正文 |
+| GitLab | 指定仓库、分支或提交中的文档，可限定目录 |
+
+外部资料通过[命令行连接器](./docs/SOURCES.md)手动同步。首次可用 `--dry-run` 预读，后续同步跳过相同内容，更新时保留版本。源端撤权或删除不会自动清除已导入的副本，请先确认目标库的共享范围。
+
+> 当前集成测试使用模拟服务响应和本地数据库。各服务的真实账号、租户权限及模型效果仍需按部署环境验证。
 
 <details>
 <summary>如何重新加载演示资料？</summary>
@@ -101,36 +131,6 @@ npm run dev
 $env:WIKIVELA_DATA_DIR = "./data/demo"
 .\.venv\Scripts\python.exe -m scripts.reset_demo_data
 ```
-
-</details>
-
-## 接入模型
-
-默认检索在本地运行，结合 BM25 关键词检索和字符向量匹配。需要生成回答时，在项目根目录的本地 `.env` 文件中设置兼容 OpenAI Chat Completions 的服务，重启后端。
-
-```dotenv
-WIKIVELA_LLM_BASE_URL=https://api.openai.com/v1
-WIKIVELA_LLM_MODEL=your-model-name
-WIKIVELA_LLM_API_KEY=your-api-key
-```
-
-使用远程模型时，问题和相关资料片段会发送至配置的服务。请先确认资料可以在该服务上处理，并妥善保管密钥。
-
-<details>
-<summary>使用本地语义向量模型</summary>
-
-安装可选依赖后，在 `.env` 中配置模型。
-
-```powershell
-uv pip install --python .\.venv\Scripts\python.exe -r requirements-optional.txt
-```
-
-```dotenv
-WIKIVELA_EMBEDDING_BACKEND=sentence_transformers
-WIKIVELA_EMBEDDING_MODEL=BAAI/bge-m3
-```
-
-首次运行可能需要下载模型。切换向量模型后，请在新库里重新导入资料，确保文档和问题使用同一套向量表示。
 
 </details>
 

@@ -1,0 +1,28 @@
+.wv-answer, .wv-source-text {
+  font-size: var(--wv-reading, 1rem);
+  line-height: var(--wv-reading-line, 1.75rem);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.wv-answer > * + * { margin-top: .85em }
+.wv-answer :is(h1,h2,h3,h4,h5,h6) { font-weight: 600; line-height: 1.5; margin-top: 1.25em }
+.wv-answer :first-child { margin-top: 0 }
+.wv-answer h1 { font-size: 1.32em }
+.wv-answer h2 { font-size: 1.18em }
+.wv-answer h3 { font-size: 1.07em }
+.wv-answer ul { list-style: disc; padding-left: 1.4em }
+.wv-answer ol { list-style: decimal; padding-left: 1.6em }
+.wv-answer li + li { margin-top: .35em }
+.wv-answer .task-list-item { list-style: none }
+.wv-answer input { margin-right: .4em }
+.wv-answer blockquote { border-left: 3px solid #b7c5e6; padding-left: 1em; color: #425069 }
+.wv-answer a { color: #233d70; text-decoration: underline; text-underline-offset: 3px }
+.wv-answer code { font: .9em/1.65 var(--wv-font-mono,monospace); background: #f2f5f9; border-radius: 4px; padding: .12em .3em }
+.wv-answer pre,.wv-answer .wv-table { max-width: 100%; overflow-x: auto; border-radius: 10px; border: 1px solid #dee4ed }
+.wv-answer pre { background: #f6f8fb; padding: 14px 16px; white-space: pre }
+.wv-answer pre code { background: none; padding: 0 }
+.wv-answer table { border-collapse: collapse; width: 100%; font-size: var(--wv-ui,14px) }
+.wv-answer th,.wv-answer td { padding: 8px 14px; text-align: left; min-width: 7em; border-bottom: 1px solid #e6e9ef }
+.wv-answer th { font-weight: 600; background: #f5f7fb }
+.wv-answer button { color: #384e91; background: #eef2fe; border-radius: 5px; padding: 1px 5px; margin: 0 2px; cursor: pointer; font: 500 var(--wv-meta,13px)/1.5 var(--wv-font-sans,sans-serif) }
+.wv-answer button:hover { background: #dbe4fa }

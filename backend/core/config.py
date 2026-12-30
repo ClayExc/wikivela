@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from backend.core.providers import BASE_URLS, Provider
 
 
 SUPPORTED_UPLOAD_FORMATS: dict[str, dict[str, str]] = {
@@ -69,6 +70,8 @@ class Settings(BaseSettings):
         "ngram_cosine", "sentence_transformers", "openai_compatible"
     ] = "ngram_cosine"
     embedding_model: str = "BAAI/bge-m3"
+    embedding_base_url: str = ""
+    embedding_api_key: str = Field(default="", repr=False)
     retrieve_top_k: int = 12
     final_top_k: int = 5
     rrf_k: int = 60
@@ -77,7 +80,8 @@ class Settings(BaseSettings):
     max_chunks_per_doc: int = 3
 
     # 可选大模型（留空时严格运行于「检索预览」模式，绝不伪造大模型效果）
-    llm_api_key: str = ""
+    llm_provider: Provider = "custom"
+    llm_api_key: str = Field(default="", repr=False)
     llm_base_url: str = ""
     llm_model: str = ""
     llm_timeout_seconds: float = 30.0
@@ -113,10 +117,14 @@ class Settings(BaseSettings):
         ]
 
     @property
+    def chat_base_url(self) -> str:
+        return (self.llm_base_url.strip() or BASE_URLS[self.llm_provider]).rstrip("/")
+
+    @property
     def llm_configured(self) -> bool:
         return bool(
-            self.llm_api_key.strip()
-            and self.llm_base_url.strip()
+            (self.llm_api_key.strip() or self.llm_provider in {"ollama", "litellm"})
+            and self.chat_base_url
             and self.llm_model.strip()
         )
 

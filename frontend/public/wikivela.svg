@@ -1,38 +1,38 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="410" viewBox="0 0 1200 410" role="img" aria-labelledby="title desc">
 <title id="title">WikiVela 维拉 · 团队知识库</title>
-<desc id="desc">企业知识库与智能问答平台。青色帆船驶过书页形的海面。</desc>
+<desc id="desc">企业知识库与智能问答平台。蓝色帆船驶过书页形的海面。</desc>
 <defs>
-  <linearGradient id="sky" x2="1" y2=".5"><stop stop-color="#f8faf8"/><stop offset="1" stop-color="#e3f3ef"/></linearGradient>
-  <linearGradient id="sail" x2=".7" y2=".8"><stop stop-color="#1aa997"/><stop offset="1" stop-color="#076860"/></linearGradient>
-  <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1" fill="#167268" opacity=".17"/></pattern>
+  <linearGradient id="sky" x2="1" y2=".5"><stop stop-color="#fdfcfa"/><stop offset="1" stop-color="#e9effb"/></linearGradient>
+  <linearGradient id="sail" x2=".7" y2=".8"><stop stop-color="#5779ba"/><stop offset="1" stop-color="#203861"/></linearGradient>
+  <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1" fill="#475f8f" opacity=".17"/></pattern>
   <clipPath id="frame"><rect width="1200" height="410" rx="22"/></clipPath>
 </defs>
 <g clip-path="url(#frame)">
  <rect width="1200" height="410" fill="url(#sky)"/>
  <rect x="630" width="570" height="410" fill="url(#grid)"/>
- <g fill="none" stroke="#79b7af" opacity=".5">
+ <g fill="none" stroke="#94a8cc" opacity=".5">
   <circle cx="940" cy="214" r="174" stroke-dasharray="3 6"/><circle cx="940" cy="214" r="150"/>
   <path d="M940 20v354M715 214h450" stroke-dasharray="5 8"/>
  </g>
  <circle cx="1044" cy="132" r="42" fill="#efb864"/>
- <path d="M618 330Q782 239 937 315Q1072 217 1240 280V440H618Z" fill="#bfe6db"/>
- <path d="M580 357Q779 262 937 324Q1093 241 1230 307V430H580Z" fill="#76c4b7"/>
+ <path d="M618 330Q782 239 937 315Q1072 217 1240 280V440H618Z" fill="#c8d6ef"/>
+ <path d="M580 357Q779 262 937 324Q1093 241 1230 307V430H580Z" fill="#91a9d4"/>
  <path d="M482 413Q731 294 937 338Q1086 271 1270 344V420H482Z" fill="url(#sail)"/>
- <g fill="none" stroke="#d4f5ef" stroke-width="1.4"><path d="M580 400Q768 317 937 351Q1082 290 1224 347"/><path d="M665 407Q800 344 937 366Q1064 316 1220 365"/><path d="M754 414Q834 374 937 381Q1040 340 1200 382"/></g>
+ <g fill="none" stroke="#e0eaff" stroke-width="1.4"><path d="M580 400Q768 317 937 351Q1082 290 1224 347"/><path d="M665 407Q800 344 937 366Q1064 316 1220 365"/><path d="M754 414Q834 374 937 381Q1040 340 1200 382"/></g>
  <path d="M946 49Q886 135 793 267L945 233Z" fill="url(#sail)"/>
- <path d="M945 49L945 233L895 245Z" fill="#0a504f"/>
- <path d="M962 98L962 232L1074 263Z" fill="#fff" stroke="#86c6bb" stroke-width="2"/>
- <path d="M962 98L962 232L993 241Z" fill="#98dacc"/>
- <path d="M808 283L1066 276L1028 306L851 308Z" fill="#13373c"/>
+ <path d="M945 49L945 233L895 245Z" fill="#13294b"/>
+ <path d="M962 98L962 232L1074 263Z" fill="#fff" stroke="#a3b4d2" stroke-width="2"/>
+ <path d="M962 98L962 232L993 241Z" fill="#c0d2ed"/>
+ <path d="M808 283L1066 276L1028 306L851 308Z" fill="#14233f"/>
  <path d="M879 286L1010 283" stroke="#e0ad62" stroke-width="3"/>
- <g fill="#12766b"><path d="M773 109l4 13 13 4-13 4-4 13-4-13-13-4 13-4z"/><circle cx="1102" cy="214" r="4"/><circle cx="864" cy="85" r="4"/></g>
- <g font-family="Inter,Segoe UI,Microsoft YaHei,PingFang SC,sans-serif" fill="#143638">
-  <g transform="translate(64 72) scale(1.6)"><rect width="32" height="32" rx="8" fill="#0f766e"/><path d="M9 22.5L15.5 7.5L22.5 22.5L15.5 18.8Z" fill="white"/><path d="M15.5 7.5L22.5 22.5L15.5 18.8Z" fill="#99f6e4"/></g>
+ <g fill="#3b5189"><path d="M773 109l4 13 13 4-13 4-4 13-4-13-13-4 13-4z"/><circle cx="1102" cy="214" r="4"/><circle cx="864" cy="85" r="4"/></g>
+ <g font-family="Inter,Segoe UI,Microsoft YaHei,PingFang SC,sans-serif" fill="#101f38">
+  <g transform="translate(64 72) scale(1.6)"><rect width="32" height="32" rx="8" fill="#233d70"/><path d="M9 22.5L15.5 7.5L22.5 22.5L15.5 18.8Z" fill="white"/><path d="M15.5 7.5L22.5 22.5L15.5 18.8Z" fill="#b1c8f7"/></g>
   <text x="132" y="112" font-size="41" font-weight="700" letter-spacing="-1">WikiVela</text>
-  <text x="328" y="111" font-size="25" fill="#34736d">维拉</text>
+  <text x="328" y="111" font-size="25" fill="#455c88">维拉</text>
   <text x="62" y="209" font-size="49" font-weight="700">企业知识库</text>
   <text x="62" y="274" font-size="49" font-weight="700">与智能问答平台</text>
-  <text x="66" y="341" font-size="22" fill="#436864">文档管理   ·   混合检索   ·   团队协作</text>
+  <text x="66" y="341" font-size="22" fill="#526480">文档管理   ·   混合检索   ·   团队协作</text>
  </g>
 </g>
 </svg>

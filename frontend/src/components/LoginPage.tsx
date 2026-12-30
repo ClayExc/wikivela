@@ -82,16 +82,16 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
   }
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-[#f6f8f8] px-4 py-8 text-slate-900">
-      <div className="grid w-full max-w-[920px] overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-[0_16px_65px_-35px_rgba(15,65,65,0.22)] md:grid-cols-[46%_54%]">
-        <div className="flex flex-col bg-gradient-to-br from-[#f3faf8] to-[#e3f3ef]">
+    <div className="flex min-h-dvh items-center justify-center bg-[#f6f7fa] px-4 py-8 text-slate-900">
+      <div className="grid w-full max-w-[920px] overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-[0_16px_65px_-35px_rgba(20,37,67,0.22)] md:grid-cols-[46%_54%]">
+        <div className="flex flex-col bg-gradient-to-br from-[#f4f6fc] to-[#e9effb]">
           <div className="p-7 md:p-10 md:pb-0">
             <div className="flex items-center gap-3">
               <BrandMark size={32} />
-              <span className="text-2xl font-bold tracking-tight text-[#143638]">WikiVela</span>
-              <span className="text-base text-teal-800">维拉</span>
+              <span className="text-2xl font-bold tracking-tight text-[#101f38]">WikiVela</span>
+              <span className="text-base text-vela-800">维拉</span>
             </div>
-            <h1 className="mt-10 hidden text-3xl font-semibold leading-[1.5] text-[#143638] md:block">
+            <h1 className="mt-10 hidden text-3xl font-semibold leading-[1.5] text-[#101f38] md:block">
               企业知识库<br />与智能问答平台
             </h1>
           </div>
@@ -106,7 +106,7 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
             </div>
           ) : !initialized ? (
             <>
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 border border-teal-200 text-teal-800 px-2.5 py-0.5 text-[11px] font-medium mb-3">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-vela-50 border border-vela-200 text-vela-800 px-2.5 py-0.5 text-[11px] font-medium mb-3">
                 首次启动引导
               </div>
               <h2 className="text-2xl font-semibold text-slate-900 mb-2">
@@ -128,7 +128,7 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="2-64 位字母或数字，例如 admin"
                     autoComplete="username"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-vela-600 focus:outline-none focus:ring-2 focus:ring-vela-600/20"
                   />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -142,7 +142,7 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
                       placeholder="例如 张明"
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-vela-600 focus:outline-none focus:ring-2 focus:ring-vela-600/20"
                     />
                   </div>
                   <div>
@@ -155,7 +155,7 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
                       value={department}
                       onChange={(e) => setDepartment(e.target.value)}
                       placeholder="例如 产品研发部"
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-vela-600 focus:outline-none focus:ring-2 focus:ring-vela-600/20"
                     />
                   </div>
                 </div>
@@ -170,7 +170,7 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="输入高强度密码"
                     autoComplete="new-password"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-vela-600 focus:outline-none focus:ring-2 focus:ring-vela-600/20"
                   />
                 </div>
 
@@ -186,7 +186,7 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-medium px-4 py-2.5 transition-colors cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-vela-700 hover:bg-vela-800 disabled:opacity-60 text-white text-sm font-medium px-4 py-2.5 transition-colors cursor-pointer"
                 >
                   <UserPlus className="w-4 h-4" />
                   {submitting ? "正在初始化..." : "创建账号并进入工作台"}
@@ -229,7 +229,7 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="输入登录账号"
                     autoComplete="username"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-vela-600 focus:outline-none focus:ring-2 focus:ring-vela-600/20"
                   />
                 </div>
                 <div>
@@ -243,7 +243,7 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="输入登录密码"
                     autoComplete="current-password"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-vela-600 focus:outline-none focus:ring-2 focus:ring-vela-600/20"
                   />
                 </div>
 
@@ -259,7 +259,7 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-medium px-4 py-2.5 transition-colors cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-vela-700 hover:bg-vela-800 disabled:opacity-60 text-white text-sm font-medium px-4 py-2.5 transition-colors cursor-pointer"
                 >
                   <ArrowRight className="order-last h-4 w-4" />
                   {submitting ? "正在登录…" : "登录 WikiVela"}

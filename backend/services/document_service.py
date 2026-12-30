@@ -579,6 +579,8 @@ class DocumentService:
         title: str | None = None,
         tags: Sequence[str] | None = None,
         version_label: str | None = None,
+        source_origin: str = "upload",
+        source_meta: dict[str, Any] | None = None,
     ) -> dict:
         """按稳定 doc_id 更新已有资料：新版本成功才原子切换，失败时旧就绪版本仍可查。"""
 
@@ -644,7 +646,8 @@ class DocumentService:
             uploaded_by=actor.user_id,
             is_active=not has_active_prior,
             location_unit=default_loc_unit,
-            source_origin="upload",
+            source_origin=source_origin,
+            source_meta=source_meta,
         )
         overrides: dict[str, Any] = {
             "version_label": next_label,

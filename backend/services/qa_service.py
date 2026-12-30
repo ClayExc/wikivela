@@ -305,6 +305,7 @@ class QAService:
                     "response_mode": msg["response_mode"],
                     "redacted": False,
                     "redaction_reason": None,
+                    "llm_verification_status": meta.get("llm_verification_status"),
                     "citations": clean_citations,
                     "_docs": selected_docs,
                     "_scope": sorted(scope & authorized_kbs) if scope <= authorized_kbs else None,  # 仅供内部追问使用，响应模型不输出

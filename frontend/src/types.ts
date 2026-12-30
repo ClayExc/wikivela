@@ -289,6 +289,7 @@ export interface SessionSummary {
 }
 
 export interface SessionMessageView {
+  llm_verification_status?: string | null;
   message_id: string;
   role: "user" | "assistant";
   content: string;
