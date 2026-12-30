@@ -184,12 +184,22 @@ def test_unsupported_format_rejected_clearly(tmp_path: Path) -> None:
     formats = client.get("/api/v1/formats", headers=admin_hdr).json()
     by_ext = {f["extension"]: f["status"] for f in formats}
     assert by_ext["md"] == "supported"
-    assert by_ext["pdf"] == "planned"
+    assert by_ext["txt"] == "supported"
+    assert by_ext["pdf"] == "supported"
+    assert by_ext["docx"] == "supported"
+    assert by_ext["pptx"] == "planned"
+    assert by_ext["xlsx"] == "planned"
 
     up = client.post(
         "/api/v1/spaces/kb-public/documents/upload",
         headers=admin_hdr,
-        files={"file": ("policy.pdf", b"%PDF-1.4 dummy", "application/pdf")},
+        files={
+            "file": (
+                "slides.pptx",
+                b"PK\x03\x04 dummy pptx",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            )
+        },
     )
     assert up.status_code == 400
     assert up.json()["error"]["code"] == "UNSUPPORTED_FORMAT"

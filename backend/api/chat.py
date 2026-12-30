@@ -30,6 +30,7 @@ def chat_stream(
         user=user,
         query=payload.query,
         kb_ids=payload.kb_ids,
+        document_ids=payload.document_ids,
         apply_date=payload.apply_date,
         session_id=payload.session_id,
     )
@@ -61,6 +62,7 @@ def chat_sync(
         user=user,
         query=payload.query,
         kb_ids=payload.kb_ids,
+        document_ids=payload.document_ids,
         apply_date=payload.apply_date,
         session_id=payload.session_id,
     )

@@ -1,10 +1,12 @@
-# WikiVela 首版最小运行时依赖（按需精简，无 Redis/Chroma/LangChain 重型耦合）
+# WikiVela 运行时依赖（按需精简，无 Redis/Chroma/LangChain 重型耦合）
 fastapi==0.115.4
 uvicorn[standard]==0.34.0
 python-multipart==0.0.20
 pydantic==2.10.3
 pydantic-settings==2.10.1
 PyYAML==6.0.3
+pypdf==5.2.0
+python-docx==1.1.2
 jieba==0.42.1
 rank-bm25==0.2.2
 numpy==2.1.3

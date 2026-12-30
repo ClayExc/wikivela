@@ -147,6 +147,37 @@ def infer_reference_year(versions: list[dict]) -> int | None:
     return max(years) if years else None
 
 
+_DOCUMENT_REFERENCE = re.compile(
+    r"^(?:那(?:么)?|请问)?\s*(?:它(?!们)|这(?:个设备|款产品|份文档|篇文章)|该(?:设备|产品|文档))"
+)
+
+
+def followup_scope(
+    query: str, turns: list[dict], versions: list[dict], document_ids: list[str]
+) -> str | None:
+    """None 表示普通问题，空串表示需要澄清，其他值为本轮的文档 ID。"""
+    text = query.strip()
+    if not _DOCUMENT_REFERENCE.match(text):
+        return None
+    if len(document_ids) == 1:
+        return document_ids[0]
+    titles = {v["doc_id"]: v["title"] for v in versions}
+    if any(len(title) >= 2 and title in text for title in titles.values()):
+        return None  # 本轮已点名资料，由常规检索处理
+    if not turns:
+        return ""
+    last = turns[-1]
+    sources = set(last["sources"])
+    if len(sources) > 1:
+        # 检索预览可能附带弱相关来源。只有上轮明确点名的唯一文档可消歧。
+        sources = {doc for doc in sources if doc in titles and len(titles[doc]) >= 2
+                   and titles[doc] in last["content"]}
+    if len(sources) != 1:
+        return ""
+    doc = next(iter(sources))
+    return doc if doc in titles else ""
+
+
 def analyze_query(
     *,
     query: str,

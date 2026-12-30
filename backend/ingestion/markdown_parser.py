@@ -1,8 +1,8 @@
 """结构化 Markdown 解析与可定位条款分块器。
 
-参考旧项目 ``StructureAwareSplitter`` 的“保留 Markdown 表格完整行”思路，
-独立重写为面向企业制度文档的层级条款解析器：保留 YAML Frontmatter 元数据、
-完整标题路径、条款号与精确原文行号（1-based），便于原文核对与审计溯源。
+保留 v0.1 全部 Frontmatter 元数据与条款行号能力，并在 v0.2 中解除对普通 Markdown
+“必须写 YAML / 必须带制度文号”的隐性依赖：未显式声明 policy_code 时不再用文件名作
+唯一标识，改由稳定文档身份管理，避免同名不同内容冲突。
 """
 
 from __future__ import annotations
@@ -30,6 +30,9 @@ class ParsedMetadata:
     effective_to: str | None
     date_basis: str
     category: str
+    has_explicit_policy_code: bool = False
+    location_unit: str = "line"
+    summary: str = ""
 
 
 @dataclass(frozen=True)
@@ -43,6 +46,9 @@ class ParsedChunk:
     parent_content: str
     line_start: int
     line_end: int
+    page_number: int | None = None
+    paragraph_start: int | None = None
+    paragraph_end: int | None = None
 
 
 @dataclass(frozen=True)
@@ -101,8 +107,6 @@ def _extract_frontmatter(raw_text: str) -> tuple[dict[str, Any], list[str], int]
 
     yaml_text = "\n".join(lines[1:closing_idx])
     try:
-        # 使用 BaseLoader 保留原始字符串，避免 PyYAML 在遇到非法日期（如 2026-13-45）时
-        # 提前抛 ValueError，从而由 parse_iso_date 统一给出明确字段级错误。
         loaded = yaml.load(yaml_text, Loader=yaml.BaseLoader)
     except yaml.YAMLError as exc:
         raise MarkdownParseError(f"YAML Frontmatter 语法错误: {exc}") from exc
@@ -113,7 +117,7 @@ def _extract_frontmatter(raw_text: str) -> tuple[dict[str, Any], list[str], int]
         raise MarkdownParseError("YAML Frontmatter 顶层必须为键值对映射")
 
     body_lines = lines[closing_idx + 1 :]
-    body_start_line = closing_idx + 2  # 1-based line number in original file
+    body_start_line = closing_idx + 2
     return loaded, body_lines, body_start_line
 
 
@@ -178,11 +182,27 @@ def _split_section_text(
     return chunks or [stripped]
 
 
+def build_summary(chunks: list[ParsedChunk], max_len: int = 160) -> str:
+    """从首个有效文本分块生成资料列表摘要，便于日常浏览。"""
+
+    for chunk in chunks:
+        lines = [
+            ln.strip()
+            for ln in chunk.content.splitlines()
+            if ln.strip() and not ln.lstrip().startswith("#")
+        ]
+        if lines:
+            text = " ".join(lines)
+            return text[:max_len].rstrip() + ("..." if len(text) > max_len else "")
+    return ""
+
+
 def parse_markdown_document(
     raw_bytes: bytes,
     *,
     filename: str,
     overrides: dict[str, Any] | None = None,
+    fallback_policy_code: str | None = None,
 ) -> ParsedDocument:
     """将 Markdown 字节流解析为元数据与可定位条款分块列表。"""
 
@@ -203,7 +223,6 @@ def parse_markdown_document(
             return override_val
         return fm.get(key, default)
 
-    # 校验生效日期与区间合法性（override 优先，便于管理端修复失败版本后重试）
     effective_from = parse_iso_date(
         pick("effective_from"), field_name="effective_from"
     )
@@ -215,7 +234,6 @@ def parse_markdown_document(
             f"生效区间无效：失效日期 {effective_to} 早于生效日期 {effective_from}"
         )
 
-    # 提取文档标题、文号与版本
     first_h1: str | None = None
     for ln in body_lines:
         m = _HEADING_RE.match(ln)
@@ -225,27 +243,18 @@ def parse_markdown_document(
 
     stem = Path(filename).stem
     title = str(pick("title") or first_h1 or stem).strip()
-    policy_code = str(pick("policy_code") or stem.upper()).strip()
+
+    explicit_code = str(pick("policy_code") or "").strip()
+    has_explicit_policy_code = bool(explicit_code)
+    policy_code = explicit_code or fallback_policy_code or f"DOC-{uuid.uuid4().hex[:8].upper()}"
+
     version_label = str(pick("version_label") or "v1.0").strip()
     date_basis = str(pick("date_basis") or "申请日").strip()
-    category = str(pick("category") or "通用制度").strip()
+    category = str(pick("category") or "通用资料").strip()
 
-    if not policy_code:
-        raise MarkdownParseError("缺少制度文号 policy_code")
     if not version_label:
         raise MarkdownParseError("缺少版本标识 version_label")
 
-    metadata = ParsedMetadata(
-        policy_code=policy_code,
-        title=title,
-        version_label=version_label,
-        effective_from=effective_from,
-        effective_to=effective_to,
-        date_basis=date_basis,
-        category=category,
-    )
-
-    # 按标题层级切分为带准确行号的结构化章节
     sections: list[dict[str, Any]] = []
     heading_stack: list[tuple[int, str]] = []
     current_heading = title
@@ -260,7 +269,6 @@ def parse_markdown_document(
         if not non_empty:
             current_lines = []
             return
-        # 仅包含单行标题本身而无正文时不单独成块
         if len(non_empty) == 1 and _HEADING_RE.match(non_empty[0][1]):
             current_lines = []
             return
@@ -287,7 +295,6 @@ def parse_markdown_document(
                 heading_stack.pop()
             heading_stack.append((level, heading_text))
             current_heading = heading_text
-            # 路径去掉顶层文档大标题（若与 title 重复），保持清晰简洁
             path_parts = [h for lvl, h in heading_stack if lvl >= 2]
             current_path = " > ".join(path_parts) if path_parts else heading_text
             current_lines = [(line_no, line)]
@@ -296,7 +303,7 @@ def parse_markdown_document(
     commit_section()
 
     if not sections:
-        raise MarkdownParseError("文档正文未解析出有效条款或段落内容")
+        raise MarkdownParseError("文档正文未解析出有效段落内容")
 
     chunks: list[ParsedChunk] = []
     chunk_index = 0
@@ -319,6 +326,19 @@ def parse_markdown_document(
                 )
             )
             chunk_index += 1
+
+    metadata = ParsedMetadata(
+        policy_code=policy_code,
+        title=title,
+        version_label=version_label,
+        effective_from=effective_from,
+        effective_to=effective_to,
+        date_basis=date_basis,
+        category=category,
+        has_explicit_policy_code=has_explicit_policy_code,
+        location_unit="line",
+        summary=build_summary(chunks),
+    )
 
     return ParsedDocument(
         metadata=metadata,

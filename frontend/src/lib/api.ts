@@ -1,9 +1,12 @@
 import type {
   AuditRecord,
+  BatchUploadResponse,
+  BootstrapStatus,
   ChatResponse,
   ChunkDetailResponse,
   DocumentVersionSummary,
   HealthInfo,
+  InSpaceSearchHit,
   IngestionJobSummary,
   PolicyRuleView,
   SessionDetailResponse,
@@ -11,7 +14,10 @@ import type {
   SpaceMember,
   SpaceSummary,
   SupportedFormatItem,
+  TagCountItem,
   UserProfile,
+  VersionSourceResponse,
+  WorkspaceDocument,
 } from "../types";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
@@ -57,7 +63,11 @@ async function requestJson<T>(
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
-  if (!(options.body instanceof FormData) && options.body && !headers.has("Content-Type")) {
+  if (
+    !(options.body instanceof FormData) &&
+    options.body &&
+    !headers.has("Content-Type")
+  ) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -75,7 +85,10 @@ async function requestJson<T>(
         message = errBody.error.message;
         code = errBody.error.code ?? code;
       } else if (errBody?.detail) {
-        message = typeof errBody.detail === "string" ? errBody.detail : JSON.stringify(errBody.detail);
+        message =
+          typeof errBody.detail === "string"
+            ? errBody.detail
+            : JSON.stringify(errBody.detail);
       }
     } catch {
       // 保留默认错误消息
@@ -88,6 +101,26 @@ async function requestJson<T>(
 
 export const api = {
   health: () => requestJson<HealthInfo>("/health"),
+
+  bootstrapStatus: () => requestJson<BootstrapStatus>("/api/v1/auth/bootstrap-status"),
+
+  bootstrapAdmin: async (payload: {
+    username: string;
+    password: string;
+    display_name: string;
+    department: string;
+  }) => {
+    const res = await requestJson<{
+      access_token: string;
+      expires_at: string;
+      user: UserProfile;
+    }>("/api/v1/auth/bootstrap", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    setStoredToken(res.access_token);
+    return res;
+  },
 
   login: async (username: string, password: string) => {
     const res = await requestJson<{
@@ -112,14 +145,34 @@ export const api = {
 
   me: () => requestJson<UserProfile>("/api/v1/auth/me"),
   listUsers: () => requestJson<UserProfile[]>("/api/v1/auth/users"),
+  createUser: (payload: {
+    username: string;
+    password: string;
+    display_name: string;
+    department: string;
+    system_role: "admin" | "member";
+  }) =>
+    requestJson<UserProfile>("/api/v1/auth/users", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   listSpaces: () => requestJson<SpaceSummary[]>("/api/v1/spaces"),
-  createSpace: (payload: { name: string; description: string; visibility: "public_org" | "restricted" }) =>
+  recentDocuments: (limit = 5, signal?: AbortSignal) =>
+    requestJson<WorkspaceDocument[]>(`/api/v1/workspace/recent?limit=${limit}`, { signal }),
+  searchDocuments: (query: string, signal?: AbortSignal) =>
+    requestJson<WorkspaceDocument[]>(`/api/v1/workspace/search?q=${encodeURIComponent(query.trim())}`, { signal }),
+  createSpace: (payload: {
+    name: string;
+    description: string;
+    visibility: "public_org" | "restricted";
+  }) =>
     requestJson<SpaceSummary>("/api/v1/spaces", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  listMembers: (kbId: string) => requestJson<SpaceMember[]>(`/api/v1/spaces/${kbId}/members`),
+  listMembers: (kbId: string) =>
+    requestJson<SpaceMember[]>(`/api/v1/spaces/${kbId}/members`),
   grantMember: (kbId: string, userId: string, role: "reader" | "manager") =>
     requestJson<SpaceMember[]>(`/api/v1/spaces/${kbId}/members`, {
       method: "POST",
@@ -133,8 +186,40 @@ export const api = {
     requestJson<AuditRecord[]>(`/api/v1/spaces/audit/recent?limit=${limit}`),
 
   listFormats: () => requestJson<SupportedFormatItem[]>("/api/v1/formats"),
-  listDocuments: (kbId: string) =>
-    requestJson<DocumentVersionSummary[]>(`/api/v1/spaces/${kbId}/documents`),
+
+  listDocuments: (
+    kbId: string,
+    params?: {
+      q?: string;
+      status?: string;
+      tag?: string;
+      sort?: string;
+      include_superseded?: boolean;
+    },
+  ) => {
+    const sp = new URLSearchParams();
+    if (params?.q?.trim()) sp.set("q", params.q.trim());
+    if (params?.status && params.status !== "all") sp.set("status", params.status);
+    if (params?.tag?.trim()) sp.set("tag", params.tag.trim());
+    if (params?.sort) sp.set("sort", params.sort);
+    if (params?.include_superseded) sp.set("include_superseded", "true");
+    const qs = sp.toString();
+    return requestJson<DocumentVersionSummary[]>(
+      `/api/v1/spaces/${kbId}/documents${qs ? `?${qs}` : ""}`,
+    );
+  },
+
+  listSpaceTags: (kbId: string) =>
+    requestJson<TagCountItem[]>(`/api/v1/spaces/${kbId}/tags`),
+
+  searchInSpace: (kbId: string, q: string, tag?: string) => {
+    const sp = new URLSearchParams({ q: q.trim() });
+    if (tag?.trim()) sp.set("tag", tag.trim());
+    return requestJson<InSpaceSearchHit[]>(
+      `/api/v1/spaces/${kbId}/search?${sp.toString()}`,
+    );
+  },
+
   uploadDocument: (
     kbId: string,
     file: File,
@@ -150,20 +235,82 @@ export const api = {
       { method: "POST", body: fd },
     );
   },
+
+  batchUploadDocuments: (kbId: string, files: File[], tagsCsv = "") => {
+    const fd = new FormData();
+    files.forEach((f) => fd.append("files", f));
+    if (tagsCsv.trim()) fd.append("tags", tagsCsv.trim());
+    return requestJson<BatchUploadResponse>(
+      `/api/v1/spaces/${kbId}/documents/batch-upload`,
+      { method: "POST", body: fd },
+    );
+  },
+
+  updateDocument: (
+    docId: string,
+    file: File,
+    opts?: { title?: string; tags?: string; version_label?: string },
+  ) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    if (opts?.title?.trim()) fd.append("title", opts.title.trim());
+    if (opts?.tags !== undefined) fd.append("tags", opts.tags);
+    if (opts?.version_label?.trim()) fd.append("version_label", opts.version_label.trim());
+    return requestJson<DocumentVersionSummary>(`/api/v1/documents/${docId}/update`, {
+      method: "POST",
+      body: fd,
+    });
+  },
+
+  listDocumentVersions: (docId: string) =>
+    requestJson<DocumentVersionSummary[]>(`/api/v1/documents/${docId}/versions`),
+
+  updateDocumentTags: (docId: string, tags: string[]) =>
+    requestJson<{ doc_id: string; tags: string[] }>(`/api/v1/documents/${docId}/tags`, {
+      method: "PATCH",
+      body: JSON.stringify({ tags }),
+    }),
+
+  deleteDocument: (docId: string) =>
+    requestJson<{ ok: boolean }>(`/api/v1/documents/${docId}`, {
+      method: "DELETE",
+    }),
+
+  saveAnswerAsDocument: (payload: {
+    target_kb_id: string;
+    session_id: string;
+    message_id: string;
+    title: string;
+    content: string;
+    tags: string[];
+  }) =>
+    requestJson<DocumentVersionSummary>("/api/v1/documents/from-answer", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
   retryVersion: (
     versionId: string,
-    opts: { file?: File | null; effective_from?: string; effective_to?: string; version_label?: string },
+    opts: {
+      file?: File | null;
+      effective_from?: string;
+      effective_to?: string;
+      version_label?: string;
+    },
   ) => {
     const fd = new FormData();
     if (opts.file) fd.append("file", opts.file);
-    if (opts.effective_from?.trim()) fd.append("effective_from", opts.effective_from.trim());
+    if (opts.effective_from?.trim())
+      fd.append("effective_from", opts.effective_from.trim());
     if (opts.effective_to?.trim()) fd.append("effective_to", opts.effective_to.trim());
-    if (opts.version_label?.trim()) fd.append("version_label", opts.version_label.trim());
+    if (opts.version_label?.trim())
+      fd.append("version_label", opts.version_label.trim());
     return requestJson<DocumentVersionSummary>(`/api/v1/versions/${versionId}/retry`, {
       method: "POST",
       body: fd,
     });
   },
+
   listJobs: (versionId: string) =>
     requestJson<IngestionJobSummary[]>(`/api/v1/versions/${versionId}/jobs`),
   listRules: (versionId: string) =>
@@ -174,31 +321,56 @@ export const api = {
       { method: "PATCH", body: JSON.stringify({ confirmed }) },
     ),
   deleteVersion: (versionId: string) =>
-    requestJson<{ ok: boolean }>(`/api/v1/versions/${versionId}`, { method: "DELETE" }),
+    requestJson<{ ok: boolean }>(`/api/v1/versions/${versionId}`, {
+      method: "DELETE",
+    }),
+
   getChunkDetail: (chunkId: string) =>
     requestJson<ChunkDetailResponse>(`/api/v1/chunks/${chunkId}`),
   getVersionSource: (versionId: string) =>
-    requestJson<{
-      version_id: string;
-      doc_title: string;
-      policy_code: string;
-      version_label: string;
-      effective_from: string | null;
-      effective_to: string | null;
-      filename: string;
-      content: string;
-    }>(`/api/v1/versions/${versionId}/source`),
+    requestJson<VersionSourceResponse>(`/api/v1/versions/${versionId}/source`),
+
+  downloadVersionFile: async (versionId: string, fallbackName: string) => {
+    const token = getStoredToken();
+    const headers = new Headers();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const resp = await fetch(`${API_BASE}/api/v1/versions/${versionId}/download`, {
+      headers,
+    });
+    if (!resp.ok) {
+      let msg = `下载失败 (${resp.status})`;
+      try {
+        const body = await resp.json();
+        if (body?.error?.message) msg = body.error.message;
+      } catch {
+        // ignore
+      }
+      throw new ApiError(resp.status, `HTTP_${resp.status}`, msg);
+    }
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fallbackName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
 
   listSessions: () => requestJson<SessionSummary[]>("/api/v1/sessions"),
   getSession: (sessionId: string) =>
     requestJson<SessionDetailResponse>(`/api/v1/sessions/${sessionId}`),
   deleteSession: (sessionId: string) =>
-    requestJson<{ ok: boolean }>(`/api/v1/sessions/${sessionId}`, { method: "DELETE" }),
+    requestJson<{ ok: boolean }>(`/api/v1/sessions/${sessionId}`, {
+      method: "DELETE",
+    }),
 
   streamChat: async (
     payload: {
       query: string;
       kb_ids: string[];
+      document_ids?: string[];
       apply_date?: string | null;
       session_id?: string | null;
     },

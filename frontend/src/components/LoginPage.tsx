@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from "react";
-import { Lock, ShieldCheck, UserCheck } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { ArrowRight, RefreshCw, UserPlus } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import type { UserProfile } from "../types";
 import { BrandMark } from "./BrandMark";
@@ -8,174 +8,265 @@ interface LoginPageProps {
   onLoggedIn: (user: UserProfile) => void;
 }
 
-const DEMO_IDENTITIES = [
-  {
-    username: "employee",
-    password: "Employee@WikiVela2026",
-    label: "普通员工（陈浩 · 研发部）",
-    scope: "仅公共制度库",
-    badge: "体验 V1 / V2 / P1 员工隔离 / Q1",
-  },
-  {
-    username: "finance",
-    password: "Finance@WikiVela2026",
-    label: "财务专员（林敏 · 财务部）",
-    scope: "公共制度库 + 财务专属库",
-    badge: "体验 P1 财务附件 / P2 撤权验证",
-  },
-  {
-    username: "admin",
-    password: "Admin@WikiVela2026",
-    label: "系统管理员（周明 · 知识治理）",
-    scope: "建库、授权/撤权、上传、重试",
-    badge: "体验 U1 故障重试与权限治理",
-  },
-];
-
 export function LoginPage({ onLoggedIn }: LoginPageProps) {
+  const [checkingInit, setCheckingInit] = useState(true);
+  const [initialized, setInitialized] = useState<boolean>(true);
+  const [statusError, setStatusError] = useState<string | null>(null);
+
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [department, setDepartment] = useState("知识管理");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  async function submitCredentials(u: string, p: string) {
+  async function checkBootstrap() {
+    setCheckingInit(true);
+    setStatusError(null);
+    try {
+      const status = await api.bootstrapStatus();
+      setInitialized(status.initialized);
+    } catch {
+      setStatusError("无法连接到后端服务，请确认 WikiVela 后端已启动。");
+      setInitialized(true);
+    } finally {
+      setCheckingInit(false);
+    }
+  }
+
+  useEffect(() => {
+    void checkBootstrap();
+  }, []);
+
+  async function handleLogin(e: FormEvent) {
+    e.preventDefault();
+    if (!username.trim() || !password.trim()) {
+      setError("请输入账号和密码");
+      return;
+    }
     setError(null);
     setSubmitting(true);
     try {
-      const res = await api.login(u, p);
+      const res = await api.login(username.trim(), password);
       onLoggedIn(res.user);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "登录失败，请检查后端服务是否已启动");
+      setError(
+        err instanceof ApiError ? err.message : "登录失败，请确认后端服务运行正常",
+      );
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function handleSubmit(e: FormEvent) {
+  async function handleBootstrap(e: FormEvent) {
     e.preventDefault();
-    if (!username.trim() || !password.trim()) {
-      setError("请输入用户名和密码");
+    if (!username.trim() || !displayName.trim() || password.length < 8) {
+      setError("请填写账号、显示名称，并设置不少于 8 位的密码");
       return;
     }
-    await submitCredentials(username.trim(), password);
+    setError(null);
+    setSubmitting(true);
+    try {
+      const res = await api.bootstrapAdmin({
+        username: username.trim(),
+        password,
+        display_name: displayName.trim(),
+        department: department.trim() || "知识管理",
+      });
+      onLoggedIn(res.user);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "初始化管理员失败");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-      <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-5 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="md:col-span-2 bg-slate-900 text-white p-8 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center gap-3 mb-6">
-              <BrandMark size={34} />
-              <div>
-                <h1 className="text-xl font-semibold tracking-tight">WikiVela · 维拉</h1>
-                <p className="text-xs text-teal-300">企业级智能知识库与业务助手平台</p>
-              </div>
+    <div className="flex min-h-dvh items-center justify-center bg-[#f6f8f8] px-4 py-8 text-slate-900">
+      <div className="grid w-full max-w-[920px] overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-[0_16px_65px_-35px_rgba(15,65,65,0.22)] md:grid-cols-[46%_54%]">
+        <div className="flex flex-col bg-gradient-to-br from-[#f3faf8] to-[#e3f3ef]">
+          <div className="p-7 md:p-10 md:pb-0">
+            <div className="flex items-center gap-3">
+              <BrandMark size={32} />
+              <span className="text-2xl font-bold tracking-tight text-[#143638]">WikiVela</span>
+              <span className="text-base text-teal-800">维拉</span>
             </div>
-            <p className="text-sm text-slate-300 leading-relaxed mb-6">
-              让员工拿到自己有权查看、在业务发生日有效、能直达原文核对的答案，并据此完成下一步工作。
-            </p>
-            <ul className="space-y-3 text-xs text-slate-300">
-              <li className="flex items-start gap-2">
-                <ShieldCheck className="w-4 h-4 text-teal-400 shrink-0 mt-0.5" />
-                <span>服务端实时权限隔离，撤权后缓存、历史与引用即刻失效</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <UserCheck className="w-4 h-4 text-teal-400 shrink-0 mt-0.5" />
-                <span>按申请日自动切换制度版本，金额阈值精确核验可溯源</span>
-              </li>
-            </ul>
+            <h1 className="mt-10 hidden text-3xl font-semibold leading-[1.5] text-[#143638] md:block">
+              企业知识库<br />与智能问答平台
+            </h1>
           </div>
-          <p className="text-[11px] text-slate-400 mt-8">
-            本地演示环境 · 合成制度样本 · 端口隔离运行
-          </p>
+          <svg aria-hidden="true" viewBox="656 0 544 410" className="mt-auto hidden w-full md:block" style={{ maskImage: "linear-gradient(transparent, black 15%)" }}>
+            <image href="/wikivela.svg" width="1200" height="410" />
+          </svg>
         </div>
-
-        <div className="md:col-span-3 p-8">
-          <h2 className="text-lg font-semibold text-slate-900 mb-1">身份登录</h2>
-          <p className="text-xs text-slate-500 mb-6">
-            所有检索、引用预览与历史重开均基于当前真实登录账号在服务端鉴权。
-          </p>
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label htmlFor="wv-username" className="block text-xs font-medium text-slate-700 mb-1">
-                账号
-              </label>
-              <input
-                id="wv-username"
-                type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="例如 employee / finance / admin"
-                autoComplete="username"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
-              />
+        <div className="my-auto px-7 py-9 sm:px-12 md:px-14">
+          {checkingInit ? (
+            <div className="py-12 text-center text-xs text-slate-500">
+              正在连接维拉…
             </div>
-            <div>
-              <label htmlFor="wv-password" className="block text-xs font-medium text-slate-700 mb-1">
-                密码
-              </label>
-              <input
-                id="wv-password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="输入登录密码"
-                autoComplete="current-password"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
-              />
-            </div>
-
-            {error && (
-              <div
-                role="alert"
-                className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700"
-              >
-                {error}
+          ) : !initialized ? (
+            <>
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 border border-teal-200 text-teal-800 px-2.5 py-0.5 text-[11px] font-medium mb-3">
+                首次启动引导
               </div>
-            )}
+              <h2 className="text-2xl font-semibold text-slate-900 mb-2">
+                创建首个管理员账号
+              </h2>
+              <p className="text-xs text-slate-500 mb-5">
+                创建账号后，就可以建立知识库、添加资料并邀请同事。
+              </p>
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-medium px-4 py-2.5 transition-colors cursor-pointer"
-            >
-              <Lock className="w-4 h-4" />
-              {submitting ? "正在校验身份..." : "登录 WikiVela（维拉）"}
-            </button>
-          </form>
+              <form onSubmit={handleBootstrap} className="space-y-3.5">
+                <div>
+                  <label htmlFor="wv-username" className="block text-xs font-medium text-slate-700 mb-1">
+                    管理员账号
+                  </label>
+                  <input
+                    id="wv-username"
+                    type="text"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="2-64 位字母或数字，例如 admin"
+                    autoComplete="username"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="wv-display" className="block text-xs font-medium text-slate-700 mb-1">
+                      姓名 / 显示名称
+                    </label>
+                    <input
+                      id="wv-display"
+                      type="text"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="例如 张明"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="wv-dept" className="block text-xs font-medium text-slate-700 mb-1">
+                      部门
+                    </label>
+                    <input
+                      id="wv-dept"
+                      type="text"
+                      value={department}
+                      onChange={(e) => setDepartment(e.target.value)}
+                      placeholder="例如 产品研发部"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="wv-password" className="block text-xs font-medium text-slate-700 mb-1">
+                    设置密码（至少 8 位）
+                  </label>
+                  <input
+                    id="wv-password"
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="输入高强度密码"
+                    autoComplete="new-password"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                  />
+                </div>
 
-          <div className="mt-6 pt-5 border-t border-slate-200">
-            <p className="text-xs font-medium text-slate-600 mb-2.5">
-              演示环境一键填入并真实登录（调用 /api/v1/auth/login）
-            </p>
-            <div className="space-y-2">
-              {DEMO_IDENTITIES.map((item) => (
+                {error && (
+                  <div
+                    role="alert"
+                    className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700"
+                  >
+                    {error}
+                  </div>
+                )}
+
                 <button
-                  key={item.username}
-                  type="button"
+                  type="submit"
                   disabled={submitting}
-                  onClick={() => {
-                    setUsername(item.username);
-                    setPassword(item.password);
-                    void submitCredentials(item.username, item.password);
-                  }}
-                  className="w-full text-left rounded-lg border border-slate-200 hover:border-teal-500 hover:bg-teal-50/40 px-3 py-2 transition-colors cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-medium px-4 py-2.5 transition-colors cursor-pointer"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-slate-900">{item.label}</span>
-                    <span className="text-[11px] text-teal-700 bg-teal-50 border border-teal-200 rounded px-1.5 py-0.5">
-                      {item.scope}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    账号 <code className="px-1 rounded bg-slate-100 font-mono">{item.username}</code> · {item.badge}
-                  </div>
+                  <UserPlus className="w-4 h-4" />
+                  {submitting ? "正在初始化..." : "创建账号并进入工作台"}
                 </button>
-              ))}
-            </div>
-          </div>
+              </form>
+            </>
+          ) : (
+            <>
+              <h2 className="text-2xl font-semibold text-slate-900 mb-2">账号登录</h2>
+              <p className="text-xs text-slate-500 mb-6">
+                登录后，查看团队知识库和最近的对话。
+              </p>
+
+              {statusError && (
+                <div
+                  role="alert"
+                  className="mb-4 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-2"
+                >
+                  <span>{statusError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void checkBootstrap()}
+                    className="inline-flex items-center gap-1 underline shrink-0 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    重试
+                  </button>
+                </div>
+              )}
+
+              <form onSubmit={handleLogin} className="space-y-4">
+                <div>
+                  <label htmlFor="wv-username" className="block text-xs font-medium text-slate-700 mb-1">
+                    账号
+                  </label>
+                  <input
+                    id="wv-username"
+                    type="text"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="输入登录账号"
+                    autoComplete="username"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="wv-password" className="block text-xs font-medium text-slate-700 mb-1">
+                    密码
+                  </label>
+                  <input
+                    id="wv-password"
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="输入登录密码"
+                    autoComplete="current-password"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                  />
+                </div>
+
+                {error && (
+                  <div
+                    role="alert"
+                    className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700"
+                  >
+                    {error}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-medium px-4 py-2.5 transition-colors cursor-pointer"
+                >
+                  <ArrowRight className="order-last h-4 w-4" />
+                  {submitting ? "正在登录…" : "登录 WikiVela"}
+                </button>
+              </form>
+            </>
+          )}
         </div>
       </div>
     </div>

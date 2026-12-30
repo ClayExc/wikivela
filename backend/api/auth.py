@@ -1,4 +1,4 @@
-"""身份认证与用户目录路由。"""
+"""身份认证、首次初始化管理员与用户管理路由。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,14 @@ from backend.core.deps import (
     get_container,
     get_current_user,
 )
-from backend.schemas.auth import LoginRequest, LoginResponse, UserProfile
+from backend.schemas.auth import (
+    BootstrapAdminRequest,
+    BootstrapStatusResponse,
+    CreateUserRequest,
+    LoginRequest,
+    LoginResponse,
+    UserProfile,
+)
 from backend.storage.auth_repo import UserRecord
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -23,6 +30,33 @@ def _to_profile(user: UserRecord) -> UserProfile:
         display_name=user.display_name,
         department=user.department,
         system_role=user.system_role,
+    )
+
+
+@router.get("/bootstrap-status", response_model=BootstrapStatusResponse)
+def bootstrap_status(
+    container: AppContainer = Depends(get_container),
+) -> BootstrapStatusResponse:
+    return BootstrapStatusResponse(
+        initialized=container.auth_service.is_initialized()
+    )
+
+
+@router.post("/bootstrap", response_model=LoginResponse, status_code=201)
+def bootstrap_admin(
+    payload: BootstrapAdminRequest,
+    container: AppContainer = Depends(get_container),
+) -> LoginResponse:
+    token, expires_at, user = container.auth_service.bootstrap_admin(
+        username=payload.username,
+        password=payload.password,
+        display_name=payload.display_name,
+        department=payload.department,
+    )
+    return LoginResponse(
+        access_token=token,
+        expires_at=expires_at,
+        user=_to_profile(user),
     )
 
 
@@ -63,3 +97,20 @@ def list_users(
     container: AppContainer = Depends(get_container),
 ) -> list[UserProfile]:
     return [_to_profile(u) for u in container.auth_service.list_users(user)]
+
+
+@router.post("/users", response_model=UserProfile, status_code=201)
+def create_user(
+    payload: CreateUserRequest,
+    user: UserRecord = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> UserProfile:
+    created = container.auth_service.create_user(
+        actor=user,
+        username=payload.username,
+        password=payload.password,
+        display_name=payload.display_name,
+        department=payload.department,
+        system_role=payload.system_role,
+    )
+    return _to_profile(created)

@@ -1,111 +1,153 @@
-# WikiVela（维拉）
+<p align="center">
+  <img src="./frontend/public/wikivela.svg" width="100%" alt="WikiVela 维拉 · 企业知识库与智能问答平台">
+</p>
 
-**WikiVela（中文名：维拉）** 是企业级智能知识库与业务助手平台（首版 `0.1.0`）：让员工拿到自己有权查看、在业务发生日有效、能直达原文核对的答案并附带材料清单；让知识维护者在制度变更、解析失败或成员撤权时可追踪、可重试、可阻断越权。
+<p align="center">
+  <a href="#项目介绍">项目介绍</a>　·　<a href="#快速开始">快速开始</a>　·　<a href="#使用知识库">使用知识库</a>　·　<a href="#接入模型">接入模型</a>　·　<a href="#开发与评测">开发与评测</a>
+</p>
 
-> 本仓库在 `E:\workspace\WikiVela` 独立开发，使用独立端口（后端 `8100` / 前端 `3100`）、独立配置与合成制度样本，不读取旧项目密钥，不迁移私人数据。WeKnora 仅提供产品灵感，全部交互、接口、数据模型与源码均为独立实现。
+## 项目介绍
 
-## 首版核心能力
+**WikiVela（维拉）** 是一款面向团队的智能知识库。把散落在文档里的经验汇集起来，让每位成员都能用自己的话提问，从团队已有的资料中找到答案。
 
-- **服务端实时 RBAC 权限隔离**：空间成员权限（`reader` / `manager`）实时作用于选库、检索白名单、原文段落直达、会话重开与追问上下文。撤权后无陈旧缓存，依赖失权引用的历史回答整条隐藏。
-- **业务生效日与索引就绪状态分离**：同一制度文号（如 `WV-FIN-REIMB`）支持多版本生效区间（`effective_from` ~ `effective_to`）；按申请日自动切换版本。解析失败的新版绝不标为已生效，也绝不退回已失效旧版冒充现行依据。
-- **通用条款解析与零硬编码规则核验**：导入结构化 Markdown（`.md`）时自动按章节切分、记录原文 1-based 行号，并提取可由管理员复核/停用的数值阈值规则与材料清单；所有金额阈值、日期与清单条目均来自文档本身。
-- **边界诚实**：缺申请日且跨版本结论相反时主动追问日期；无制度依据的补贴/事项如实说明缺失主题，不编造金额；未配置外部大模型 API 时明确标注为 **检索预览模式（模型生成未验证）**。
-- **无重型依赖精简架构**：无 Redis、无 Chroma 原生进程、无 A2A 包装层、无聊天页后台运维轮询；SQLite WAL 单文件事务保障文档、分块、向量、规则与会话的一致性。
+- **查资料**　按 <kbd>Ctrl</kbd> + <kbd>K</kbd>（Mac 使用 <kbd>⌘</kbd> + <kbd>K</kbd>），从有权访问的知识库中查找标题、文件名或正文。用方向键选择结果，按回车打开原文。
+- **提问**　可以跨库提问，也可以在输入框上方点「指定文档」，只查选中的几份资料。重开对话时保留选择，点「恢复全库」即可取消限制。
+- **看原文**　展开引用，查看来源文档、版本和对应段落。几份资料说法不同时，可以逐一核对。
+- **与团队共享**　把资料开放给团队，或只邀请指定成员。成员可以阅读和提问，管理者可以维护资料、调整访问范围。
 
-## 支持文档格式状态（首版）
+不配置大模型也能使用。维拉会先显示检索到的原文摘录，方便你检查资料是否齐全。接入对话模型后，可以根据这些资料生成带引用的回答。
 
-| 格式 | 状态 | 说明 |
-|---|---|---|
-| Markdown (`.md`) | **已支持** | 支持 YAML Frontmatter 元数据、标题层级条款定位（精确行号）、表格保真切分与规则提取 |
-| `.pdf` / `.docx` / `.pptx` / `.xlsx` / `.txt` | **暂未启用** | 首版聚焦可精确定位条款的 `.md`，上传其余格式会返回明确的 `UNSUPPORTED_FORMAT` 说明 |
+![维拉工作台，展示最近更新和团队知识库](./docs/workspace-images/desktop.png)
 
-## 干净环境五分钟启动
+<details>
+<summary>查看跨库搜索、原文预览与移动端界面</summary>
 
-环境要求：Python `3.11+`（建议 `3.11`）与 Node.js `22+`。
+![在不同知识库中查找正文](./docs/workspace-images/search.png)
+![直接打开命中段落](./docs/workspace-images/preview.png)
 
-### 1. 安装后端依赖并加载合成样本
+<img src="./docs/workspace-images/mobile.png" alt="手机上的知识库首页" width="320">
+
+以上界面使用本地示例资料。首页按内容更新时间列出最近五份可用文档。
+
+</details>
+
+## 快速开始
+
+准备 Python 3.11、Node.js 22 或更高版本和 [uv](https://docs.astral.sh/uv/)。以下命令使用 PowerShell，在项目根目录运行。
+
+### 1. 启动后端
+
+先安装依赖。如果已经有项目虚拟环境，可以跳过第一行。
 
 ```powershell
-Set-Location E:\workspace\WikiVela
 uv venv --python 3.11 .venv
 uv pip install --python .\.venv\Scripts\python.exe -r requirements-dev.txt
-Copy-Item .env.example .env
-.\.venv\Scripts\python.exe scripts\seed_demo.py
 ```
 
-如需直接初始化为「`v2.0` 解析失败」状态以演示 U1 故障保护与重试：
+**想先体验一下？** 用独立目录加载示例账号和知识库。
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\reset_demo_data.py --with-failed-v2
-```
-
-### 2. 启动后端服务（端口 `8100`）
-
-```powershell
-Set-Location E:\workspace\WikiVela
+$env:WIKIVELA_DATA_DIR = "./data/demo"
+.\.venv\Scripts\python.exe -m scripts.seed_demo
 .\.venv\Scripts\python.exe run.py
 ```
 
-- 健康检查：<http://127.0.0.1:8100/health>
-- OpenAPI 文档：<http://127.0.0.1:8100/docs>
+<details>
+<summary>从空库开始，使用自己的资料</summary>
 
-### 3. 启动前端工作台（端口 `3100`）
+如果你不需要示例数据，安装依赖后直接运行下面的命令。首次创建管理员时，按提示输入密码。已有账号的库可以跳过第二行。
 
 ```powershell
-Set-Location E:\workspace\WikiVela\frontend
-npm install
+$env:WIKIVELA_DATA_DIR = "./data/team"
+.\.venv\Scripts\python.exe -m scripts.bootstrap_admin --username owner
+.\.venv\Scripts\python.exe run.py
+```
+
+</details>
+
+之后启动时，在同一个终端设置相同的数据目录，再运行 `run.py` 即可。可以通过 [健康检查](http://127.0.0.1:8100/health) 确认服务状态。
+
+### 2. 启动前端
+
+另开一个终端，在项目根目录运行以下命令。
+
+```powershell
+Set-Location frontend
+npm ci
 npm run dev
 ```
 
-打开浏览器访问：<http://127.0.0.1:3100>
+打开 [WikiVela 工作台](http://127.0.0.1:3100)，输入自己的账号和密码。如果加载了示例数据，使用[演示账号](./scripts/seed_demo.py#L25-L52)登录。管理员可以创建知识库、添加资料和管理成员。切换为普通成员，可以查看团队共享给你的内容。
 
-## 演示账号与身份切换
+> 演示账号使用公开的示例凭据，只适合本机体验。请勿将演示环境暴露到公网或导入真实内部资料。
 
-点击页面右上角「切换身份」即可真实登出并切换以下任一账号（登录页也提供一键填入并调用真实 `/api/v1/auth/login`）：
+## 使用知识库
 
-| 账号 | 密码 | 角色与部门 | 默认授权空间 | 推荐体验路径 |
-|---|---|---|---|---|
-| `employee` | `Employee@WikiVela2026` | 普通员工（陈浩 · 研发部） | 仅 `kb-public`（公共制度库） | 查 6000 元报销（`2026-06-30` vs `2026-07-01`）→ 点 `[1]` 看原文 → 测 `7999` vs `8000` → 测缺日期追问与加班补贴拒答 |
-| `finance` | `Finance@WikiVela2026` | 财务专员（林敏 · 财务部） | `kb-public` + `kb-finance`（财务专属库） | 查大额报销材料与抽检要点（可见 `FIN-AUDIT-MARK-902`）→ 被撤权后重开旧会话、直达引用与追问验证全链路失效 |
-| `admin` | `Admin@WikiVela2026` | 系统管理员（周明 · 知识治理） | 全部空间治理权 | 建库、授权/一键撤权、上传 `.md`、查看解析失败原因、修复重试、规则复核与按需审计 |
+| 想做什么 | 从哪里开始 |
+| --- | --- |
+| 导入第一份资料 | 进入知识库，上传一份有标题和正文的 Markdown 文件。普通文档可以直接上传，无需填写额外字段。 |
+| 在资料中找答案 | 选中要查询的知识库，输入问题。点击引用编号查看原文，继续提问时可以保留当前范围。 |
+| 更新已有内容 | 查看文档版本和处理状态。如果解析失败，先查看原因，修正文件后重试。 |
+| 限定共享范围 | 创建受限知识库，添加成员并指定角色。撤销权限后，依赖受限文档的历史回答会隐藏。 |
 
-## 运行自动化测试
+**格式支持**　可导入 Markdown、UTF-8 纯文本、文字型 PDF 和 Word（DOCX）。纯图片扫描件需要先转成可检索的文字。
+
+<details>
+<summary>如何重新加载演示资料？</summary>
+
+以下操作会删除演示目录中的现有内容并重新初始化，包括你在演示库中新增的文档和对话。先停止后端，确认目录只用于演示。
 
 ```powershell
-# 后端全量测试（覆盖 12 题验收、零硬编码采购制度、安全/去重/SSE/重置护栏）
-Set-Location E:\workspace\WikiVela
-.\.venv\Scripts\python.exe -m pytest --cov=backend --cov-report=term-missing
+$env:WIKIVELA_DATA_DIR = "./data/demo"
+.\.venv\Scripts\python.exe -m scripts.reset_demo_data
+```
 
-# 前端类型检查、组件与零轮询测试、生产构建
-Set-Location E:\workspace\WikiVela\frontend
-npm run typecheck
+</details>
+
+## 接入模型
+
+默认检索在本地运行，结合 BM25 关键词检索和字符向量匹配。需要生成回答时，在项目根目录的本地 `.env` 文件中设置兼容 OpenAI Chat Completions 的服务，重启后端。
+
+```dotenv
+WIKIVELA_LLM_BASE_URL=https://api.openai.com/v1
+WIKIVELA_LLM_MODEL=your-model-name
+WIKIVELA_LLM_API_KEY=your-api-key
+```
+
+使用远程模型时，问题和相关资料片段会发送至配置的服务。请先确认资料可以在该服务上处理，并妥善保管密钥。
+
+<details>
+<summary>使用本地语义向量模型</summary>
+
+安装可选依赖后，在 `.env` 中配置模型。
+
+```powershell
+uv pip install --python .\.venv\Scripts\python.exe -r requirements-optional.txt
+```
+
+```dotenv
+WIKIVELA_EMBEDDING_BACKEND=sentence_transformers
+WIKIVELA_EMBEDDING_MODEL=BAAI/bge-m3
+```
+
+首次运行可能需要下载模型。切换向量模型后，请在新库里重新导入资料，确保文档和问题使用同一套向量表示。
+
+</details>
+
+## 开发与评测
+
+前端采用 React 和 TypeScript，后端采用 FastAPI 和 SQLite。查看 [系统架构](./docs/ARCHITECTURE.md) 或在本地启动后打开 [接口文档](http://127.0.0.1:8100/docs)。
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m scripts.evaluate_retrieval
+Set-Location frontend
 npm test
 npm run build
 ```
 
-## 安全重置演示数据
+[离线评测](./scripts/evaluate_retrieval.py) 将[合成资料与问题](./samples/retrieval.json)导入临时库，比较关键词、字符向量与混合检索。报告包含首位命中率、前五项召回率、首次命中倒数排名和每道题的来源顺序。它衡量检索排序，回答质量需要单独验证。
 
-```powershell
-Set-Location E:\workspace\WikiVela
-.\.venv\Scripts\python.exe scripts\reset_demo_data.py
-```
+## 致谢
 
-`reset_demo_data.py` 内置双层安全护栏：仅允许清理位于 `E:\workspace\WikiVela` 仓库内部且带有 `demo_marker.json`（`project == "WikiVela"`、`demo_data == true`）的演示数据目录，绝不会触碰原项目或外部目录。
-
-## 可选接入真实大模型与神经向量模型
-
-默认零模型配置下，系统以 `retrieval_preview`（确定性条款与结构化规则核验）+ `ngram_cosine` 词法混合检索运行，并在界面与接口中诚实标注「模型生成未验证」。如需开启真实大模型生成，在 `.env` 中填入：
-
-```dotenv
-WIKIVELA_LLM_API_KEY=your-api-key
-WIKIVELA_LLM_BASE_URL=https://api.openai.com/v1
-WIKIVELA_LLM_MODEL=your-model-name
-```
-
-如需启用本地神经向量模型，安装 `requirements-optional.txt` 并将 `WIKIVELA_EMBEDDING_BACKEND` 设为 `sentence_transformers`。
-
-## 相关文档
-
-- [12 题首轮验收规格](docs/ACCEPTANCE_SCENARIOS.md)
-- [系统架构与精简设计](docs/ARCHITECTURE.md)
-- [交付核验与 Codex 交接报告](docs/HANDOFF_REPORT.md)
+维拉的产品设计参考了腾讯 [WeKnora](https://github.com/Tencent/WeKnora) 的知识管理与问答体验。项目延续个人知识库的技术积累，独立开发。

@@ -1,7 +1,7 @@
 """无缓存、先授权过滤的混合检索器（BM25 + 向量余弦 + 加权 RRF）。
 
 精简自旧项目 ``HybridRetriever``：
-- 保留：jieba BM25、向量余弦召回、加权 RRF 融合、近重复去重、单文档多样性控制与检索追踪。
+- 保留：jieba BM25、向量余弦召回、加权 RRF 融合、按片段 ID 去重、单文档多样性控制与检索追踪。
 - 移除：结果缓存（避免撤权/换版本后陈旧泄露）、Redis 协调、HyDE、阻塞型 CPU Reranker。
 - 安全边界：仅对已通过服务端授权与生效日过滤的 ``ChunkRow`` 白名单评分，绝不越界召回。
 """
@@ -15,7 +15,7 @@ from typing import Sequence
 
 import jieba
 import numpy as np
-from rank_bm25 import BM25Okapi
+from rank_bm25 import BM25Plus
 
 from backend.core.config import Settings
 from backend.ingestion.embeddings import EmbeddingProvider
@@ -58,18 +58,9 @@ def tokenize_for_bm25(text: str) -> list[str]:
         tokens.append(code.lower())
     for tok in jieba.cut(text):
         cleaned = tok.strip().lower()
-        if cleaned:
+        if any(ch.isalnum() for ch in cleaned):
             tokens.append(cleaned)
     return tokens
-
-
-def _char_ngrams(text: str, n: int = 3) -> set[str]:
-    compact = "".join(text.lower().split())
-    if not compact:
-        return set()
-    if len(compact) <= n:
-        return {compact}
-    return {compact[i : i + n] for i in range(len(compact) - n + 1)}
 
 
 class HybridRetriever:
@@ -119,7 +110,9 @@ class HybridRetriever:
         query_tokens = tokenize_for_bm25(query)
         bm25_ranked: list[tuple[int, float]] = []
         if query_tokens and any(corpus_tokens):
-            bm25 = BM25Okapi(corpus_tokens)
+            # 小库中 Okapi 对出现于半数以上片段的词可能给出非正分。
+            # 使用正 IDF，delta=0 保证未匹配的片段不获得基础分。
+            bm25 = BM25Plus(corpus_tokens, delta=0)
             scores = bm25.get_scores(query_tokens)
             bm25_ranked = sorted(
                 (
@@ -176,24 +169,12 @@ class HybridRetriever:
             reverse=True,
         )
 
-        # 4) 近重复去重与来源多样性选择
+        # 同一片段已在 RRF 按 ID 合并。保留不同来源的相似内容，避免丢失数值或否定词。
         selected: list[RankedChunk] = []
         deferred: list[RankedChunk] = []
-        seen_sigs: list[set[str]] = []
         per_version: dict[str, int] = {}
 
         for cand in candidates:
-            sig = _char_ngrams(cand.chunk.content)
-            is_dup = False
-            for existing in seen_sigs:
-                union = sig | existing
-                if union and (len(sig & existing) / len(union)) >= self.settings.context_dedup_threshold:
-                    is_dup = True
-                    break
-            if is_dup:
-                continue
-            seen_sigs.append(sig)
-
             ver_key = cand.chunk.version_id
             if per_version.get(ver_key, 0) >= self.settings.max_chunks_per_doc:
                 deferred.append(cand)

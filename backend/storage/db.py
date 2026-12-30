@@ -311,3 +311,83 @@ class Database:
                     ON audit_logs(created_at DESC);
                 """
             )
+            self._apply_incremental_migrations(conn)
+
+    @staticmethod
+    def _ensure_column(
+        conn: sqlite3.Connection, table: str, column: str, ddl: str
+    ) -> None:
+        existing = {
+            row["name"]
+            for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+    def _apply_incremental_migrations(self, conn: sqlite3.Connection) -> None:
+        """v0.2 幂等增量升级：保留既有 v0.1 全部数据与表结构，不重建外键表。"""
+
+        # 1) documents 增量字段：标签、是否显式声明制度文号、摘要
+        self._ensure_column(
+            conn, "documents", "tags_json", "TEXT NOT NULL DEFAULT '[]'"
+        )
+        self._ensure_column(
+            conn,
+            "documents",
+            "has_explicit_policy_code",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
+        self._ensure_column(
+            conn, "documents", "summary", "TEXT NOT NULL DEFAULT ''"
+        )
+
+        # 2) document_versions 增量字段：活跃版本标记、定位单位、来源（上传/问答沉淀）、防迟到任务令牌
+        self._ensure_column(
+            conn, "document_versions", "is_active", "INTEGER NOT NULL DEFAULT 1"
+        )
+        self._ensure_column(
+            conn,
+            "document_versions",
+            "location_unit",
+            "TEXT NOT NULL DEFAULT 'line'",
+        )
+        self._ensure_column(
+            conn,
+            "document_versions",
+            "source_origin",
+            "TEXT NOT NULL DEFAULT 'upload'",
+        )
+        self._ensure_column(
+            conn,
+            "document_versions",
+            "source_meta_json",
+            "TEXT NOT NULL DEFAULT '{}'",
+        )
+        self._ensure_column(
+            conn,
+            "document_versions",
+            "attempt_token",
+            "TEXT NOT NULL DEFAULT ''",
+        )
+        self._ensure_column(conn, "document_versions", "superseded_by", "TEXT")
+
+        # 3) chunks 增量定位字段：页码（PDF）与段落范围（DOCX/TXT）
+        self._ensure_column(conn, "chunks", "page_number", "INTEGER")
+        self._ensure_column(conn, "chunks", "paragraph_start", "INTEGER")
+        self._ensure_column(conn, "chunks", "paragraph_end", "INTEGER")
+
+        # 4) 升级去重索引：仅约束同库活跃就绪版本，允许历史被替代版本后恢复或回滚内容
+        conn.execute("DROP INDEX IF EXISTS idx_versions_kb_sha_ready")
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_versions_kb_sha_ready
+                ON document_versions(kb_id, content_sha256)
+                WHERE index_status = 'ready' AND is_active = 1
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_versions_kb_active_status
+                ON document_versions(kb_id, is_active, index_status)
+            """
+        )

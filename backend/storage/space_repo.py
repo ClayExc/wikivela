@@ -98,44 +98,22 @@ class SpaceRepository:
         """返回用户有权访问的知识库及文档统计。"""
 
         with self.db.connect() as conn:
-            if is_admin:
-                rows = conn.execute(
-                    """
-                    SELECT
-                        kb.*,
-                        COALESCE(m.role, 'manager') AS user_role,
-                        (SELECT COUNT(*) FROM document_versions dv
-                         WHERE dv.kb_id = kb.kb_id AND dv.index_status = 'ready') AS ready_versions,
-                        (SELECT COUNT(*) FROM document_versions dv
-                         WHERE dv.kb_id = kb.kb_id AND dv.index_status = 'failed') AS failed_versions,
-                        (SELECT COUNT(*) FROM kb_memberships km
-                         WHERE km.kb_id = kb.kb_id) AS member_count
-                    FROM knowledge_bases kb
-                    LEFT JOIN kb_memberships m
-                        ON m.kb_id = kb.kb_id AND m.user_id = ?
-                    ORDER BY kb.created_at ASC
-                    """,
-                    (user_id,),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    """
-                    SELECT
-                        kb.*,
-                        m.role AS user_role,
-                        (SELECT COUNT(*) FROM document_versions dv
-                         WHERE dv.kb_id = kb.kb_id AND dv.index_status = 'ready') AS ready_versions,
-                        (SELECT COUNT(*) FROM document_versions dv
-                         WHERE dv.kb_id = kb.kb_id AND dv.index_status = 'failed') AS failed_versions,
-                        (SELECT COUNT(*) FROM kb_memberships km
-                         WHERE km.kb_id = kb.kb_id) AS member_count
-                    FROM knowledge_bases kb
-                    JOIN kb_memberships m
-                        ON m.kb_id = kb.kb_id AND m.user_id = ?
-                    ORDER BY kb.created_at ASC
-                    """,
-                    (user_id,),
-                ).fetchall()
+            rows = conn.execute(
+                """
+                SELECT kb.*, COALESCE(m.role, 'manager') AS user_role,
+                       COUNT(v.version_id) FILTER (WHERE v.index_status='ready' AND v.is_active=1) AS ready_versions,
+                       COUNT(DISTINCT v.doc_id) FILTER (WHERE v.index_status='ready' AND v.is_active=1) AS document_count,
+                       MAX(v.updated_at) FILTER (WHERE v.index_status='ready' AND v.is_active=1) AS last_document_at,
+                       COUNT(v.version_id) FILTER (WHERE v.index_status='failed') AS failed_versions,
+                       (SELECT COUNT(*) FROM kb_memberships km WHERE km.kb_id=kb.kb_id) AS member_count
+                FROM knowledge_bases kb
+                LEFT JOIN kb_memberships m ON m.kb_id=kb.kb_id AND m.user_id=?
+                LEFT JOIN document_versions v ON v.kb_id=kb.kb_id
+                WHERE ? OR m.user_id IS NOT NULL
+                GROUP BY kb.kb_id
+                ORDER BY kb.created_at, kb.kb_id
+                """, (user_id, is_admin),
+            ).fetchall()
         return [dict(r) for r in rows]
 
     def get_authorized_kb_ids(

@@ -1,22 +1,59 @@
-"""文档上传、版本列表、失败重试、规则复核、原文段落直达与支持格式声明路由。"""
+"""文档上传、批量导入、更新、标签、库内搜索、问答沉淀、原文预览与下载路由。"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi.responses import Response
 
 from backend.core.config import SUPPORTED_UPLOAD_FORMATS
 from backend.core.deps import AppContainer, get_container, get_current_user
 from backend.schemas.document import (
+    BatchUploadResponse,
     ChunkDetailResponse,
     DocumentVersionSummary,
+    InSpaceSearchHit,
     IngestionJobSummary,
     PolicyRuleView,
     RuleConfirmRequest,
+    SaveAnswerAsDocumentRequest,
     SupportedFormatItem,
+    TagCountItem,
+    UpdateTagsRequest,
+    WorkspaceDocument,
 )
 from backend.storage.auth_repo import UserRecord
 
 router = APIRouter(prefix="/api/v1", tags=["documents"])
+
+
+@router.get("/workspace/recent", response_model=list[WorkspaceDocument])
+def recent_documents(
+    limit: int = Query(5, ge=1, le=50),
+    user: UserRecord = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+):
+    return container.doc_repo.recent_documents(
+        user_id=user.user_id, is_admin=user.system_role == "admin", limit=limit
+    )
+
+
+@router.get("/workspace/search", response_model=list[WorkspaceDocument])
+def search_documents(
+    q: str = Query(..., min_length=1, max_length=200),
+    user: UserRecord = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+):
+    return container.doc_repo.search_chunks_in_kb(
+        query=q, user_id=user.user_id, is_admin=user.system_role == "admin"
+    )
+
+
+def _parse_tags_csv(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    return [part.strip() for part in raw.replace("，", ",").split(",") if part.strip()]
 
 
 @router.get("/formats", response_model=list[SupportedFormatItem])
@@ -37,11 +74,49 @@ def list_supported_formats(
 @router.get("/spaces/{kb_id}/documents", response_model=list[DocumentVersionSummary])
 def list_documents(
     kb_id: str,
+    q: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+    tag: str | None = Query(default=None),
+    sort: str = Query(default="updated_desc"),
+    include_superseded: bool = Query(default=False),
     user: UserRecord = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> list[DocumentVersionSummary]:
-    rows = container.document_service.list_versions(actor=user, kb_id=kb_id)
+    rows = container.document_service.list_versions(
+        actor=user,
+        kb_id=kb_id,
+        q=q,
+        status=status,
+        tag=tag,
+        sort=sort,
+        include_superseded=include_superseded,
+    )
     return [DocumentVersionSummary(**r) for r in rows]
+
+
+@router.get("/spaces/{kb_id}/tags", response_model=list[TagCountItem])
+def list_space_tags(
+    kb_id: str,
+    user: UserRecord = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> list[TagCountItem]:
+    rows = container.document_service.list_tags(actor=user, kb_id=kb_id)
+    return [TagCountItem(**r) for r in rows]
+
+
+@router.get("/spaces/{kb_id}/search", response_model=list[InSpaceSearchHit])
+def search_in_space(
+    kb_id: str,
+    q: str = Query(..., min_length=1, max_length=200),
+    tag: str | None = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=50),
+    user: UserRecord = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> list[InSpaceSearchHit]:
+    hits = container.document_service.search_in_space(
+        actor=user, kb_id=kb_id, query=q, tag=tag, limit=limit
+    )
+    return [InSpaceSearchHit(**h) for h in hits]
 
 
 @router.post(
@@ -59,6 +134,7 @@ async def upload_document(
     effective_to: str | None = Form(default=None),
     date_basis: str | None = Form(default=None),
     category: str | None = Form(default=None),
+    tags: str | None = Form(default=None),
     user: UserRecord = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> DocumentVersionSummary:
@@ -78,8 +154,120 @@ async def upload_document(
         filename=file.filename or "untitled.md",
         raw_bytes=raw_bytes,
         overrides={k: v for k, v in overrides.items() if v is not None},
+        tags=_parse_tags_csv(tags),
     )
     return DocumentVersionSummary(**created)
+
+
+@router.post(
+    "/spaces/{kb_id}/documents/batch-upload",
+    response_model=BatchUploadResponse,
+    status_code=201,
+)
+async def batch_upload_documents(
+    kb_id: str,
+    files: list[UploadFile] = File(...),
+    tags: str | None = Form(default=None),
+    user: UserRecord = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> BatchUploadResponse:
+    file_pairs: list[tuple[str, bytes]] = []
+    for upload in files:
+        file_pairs.append((upload.filename or "untitled", await upload.read()))
+    summary = container.document_service.upload_documents_batch(
+        actor=user,
+        kb_id=kb_id,
+        files=file_pairs,
+        tags=_parse_tags_csv(tags),
+    )
+    return BatchUploadResponse(**summary)
+
+
+@router.post(
+    "/documents/from-answer",
+    response_model=DocumentVersionSummary,
+    status_code=201,
+)
+def save_answer_as_document(
+    payload: SaveAnswerAsDocumentRequest,
+    user: UserRecord = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> DocumentVersionSummary:
+    created = container.document_service.save_answer_as_document(
+        actor=user,
+        target_kb_id=payload.target_kb_id,
+        session_id=payload.session_id,
+        message_id=payload.message_id,
+        title=payload.title,
+        content=payload.content,
+        tags=payload.tags,
+    )
+    return DocumentVersionSummary(**created)
+
+
+@router.post(
+    "/documents/{doc_id}/update",
+    response_model=DocumentVersionSummary,
+    status_code=201,
+)
+async def update_document(
+    doc_id: str,
+    file: UploadFile = File(...),
+    title: str | None = Form(default=None),
+    tags: str | None = Form(default=None),
+    version_label: str | None = Form(default=None),
+    user: UserRecord = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> DocumentVersionSummary:
+    raw_bytes = await file.read()
+    updated = container.document_service.update_document(
+        actor=user,
+        doc_id=doc_id,
+        filename=file.filename or "updated.md",
+        raw_bytes=raw_bytes,
+        title=title,
+        tags=_parse_tags_csv(tags) if tags is not None else None,
+        version_label=version_label,
+    )
+    return DocumentVersionSummary(**updated)
+
+
+@router.get(
+    "/documents/{doc_id}/versions",
+    response_model=list[DocumentVersionSummary],
+)
+def list_document_versions(
+    doc_id: str,
+    user: UserRecord = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> list[DocumentVersionSummary]:
+    rows = container.document_service.list_document_versions(
+        actor=user, doc_id=doc_id
+    )
+    return [DocumentVersionSummary(**r) for r in rows]
+
+
+@router.patch("/documents/{doc_id}/tags")
+def update_document_tags(
+    doc_id: str,
+    payload: UpdateTagsRequest,
+    user: UserRecord = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> dict:
+    updated = container.document_service.update_document_tags(
+        actor=user, doc_id=doc_id, tags=payload.tags
+    )
+    return {"doc_id": doc_id, "tags": updated}
+
+
+@router.delete("/documents/{doc_id}")
+def delete_document(
+    doc_id: str,
+    user: UserRecord = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> dict:
+    container.document_service.delete_document(actor=user, doc_id=doc_id)
+    return {"ok": True}
 
 
 @router.post(
@@ -179,4 +367,23 @@ def get_version_source(
 ) -> dict:
     return container.document_service.get_version_source(
         actor=user, version_id=version_id
+    )
+
+
+@router.get("/versions/{version_id}/download")
+def download_version_file(
+    version_id: str,
+    user: UserRecord = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> Response:
+    raw_bytes, filename, media_type = container.document_service.get_version_download(
+        actor=user, version_id=version_id
+    )
+    encoded_name = quote(filename)
+    return Response(
+        content=raw_bytes,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}"
+        },
     )

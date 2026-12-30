@@ -19,6 +19,8 @@ class GrantMemberRequest(BaseModel):
 
 
 class SpaceSummary(BaseModel):
+    document_count: int
+    last_document_at: str | None
     kb_id: str
     name: str
     description: str

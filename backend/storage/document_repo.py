@@ -1,4 +1,4 @@
-"""文档、版本、处理任务、分块向量与提取规则仓储。"""
+"""文档、版本、处理任务、分块向量、标签与提取规则仓储。"""
 
 from __future__ import annotations
 
@@ -8,9 +8,14 @@ import uuid
 from dataclasses import dataclass
 from typing import Sequence
 
+import jieba
 import numpy as np
 
 from backend.storage.db import Database, utc_now_iso
+
+
+class StaleTaskError(RuntimeError):
+    """当前处理任务已被更新的重试或替换任务取代，拒绝回写覆盖新版本。"""
 
 
 @dataclass(frozen=True)
@@ -66,9 +71,59 @@ class PolicyRuleRow:
     date_basis: str
 
 
+def normalize_tags(tags: Sequence[str] | None) -> list[str]:
+    if not tags:
+        return []
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in tags:
+        t = str(raw).strip()
+        if not t or len(t) > 32:
+            continue
+        key = t.casefold()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(t)
+    return cleaned[:20]
+
+
+def format_location_label(
+    *,
+    location_unit: str,
+    clause_code: str,
+    line_start: int,
+    line_end: int,
+    page_number: int | None,
+    paragraph_start: int | None,
+    paragraph_end: int | None,
+) -> str:
+    if location_unit == "page" and page_number is not None:
+        return f"第 {page_number} 页"
+    if location_unit == "paragraph" and paragraph_start is not None:
+        if paragraph_end and paragraph_end != paragraph_start:
+            return f"第 {paragraph_start}-{paragraph_end} 段"
+        return f"第 {paragraph_start} 段"
+    if clause_code:
+        return f"{clause_code}（第 {line_start}-{line_end} 行）"
+    return f"第 {line_start}-{line_end} 行"
+
+
 class DocumentRepository:
     def __init__(self, db: Database):
         self.db = db
+
+    @staticmethod
+    def _enrich_version_dict(row: sqlite3.Row) -> dict:
+        data = dict(row)
+        data["tags"] = json.loads(data.pop("tags_json", "[]") or "[]")
+        data["source_meta"] = json.loads(
+            data.pop("source_meta_json", "{}") or "{}"
+        )
+        data["is_active"] = bool(data.get("is_active", 1))
+        data["has_explicit_policy_code"] = bool(
+            data.get("has_explicit_policy_code", 0)
+        )
+        return data
 
     def upsert_document(
         self,
@@ -78,23 +133,47 @@ class DocumentRepository:
         title: str,
         category: str,
         date_basis: str,
+        tags: Sequence[str] | None = None,
+        has_explicit_policy_code: bool = False,
+        summary: str = "",
     ) -> str:
-        """在同一知识库内按 policy_code 获取或创建逻辑文档。"""
+        """在同一知识库内按稳定身份（policy_code）获取或创建逻辑文档。"""
 
         now = utc_now_iso()
+        norm_tags = normalize_tags(tags)
         with self.db.connect() as conn:
             row = conn.execute(
-                "SELECT doc_id FROM documents WHERE kb_id = ? AND policy_code = ?",
+                "SELECT doc_id, tags_json FROM documents WHERE kb_id = ? AND policy_code = ?",
                 (kb_id, policy_code),
             ).fetchone()
             if row:
+                existing_tags = json.loads(row["tags_json"] or "[]")
+                merged_tags = (
+                    normalize_tags([*existing_tags, *norm_tags])
+                    if norm_tags
+                    else existing_tags
+                )
                 conn.execute(
                     """
                     UPDATE documents
-                    SET title = ?, category = ?, date_basis = ?, updated_at = ?
+                    SET title = ?, category = ?, date_basis = ?,
+                        tags_json = ?,
+                        has_explicit_policy_code = CASE WHEN ? = 1 THEN 1 ELSE has_explicit_policy_code END,
+                        summary = CASE WHEN ? != '' THEN ? ELSE summary END,
+                        updated_at = ?
                     WHERE doc_id = ?
                     """,
-                    (title, category, date_basis, now, row["doc_id"]),
+                    (
+                        title,
+                        category,
+                        date_basis,
+                        json.dumps(merged_tags, ensure_ascii=False),
+                        1 if has_explicit_policy_code else 0,
+                        summary,
+                        summary,
+                        now,
+                        row["doc_id"],
+                    ),
                 )
                 return row["doc_id"]
             doc_id = f"doc_{uuid.uuid4().hex[:12]}"
@@ -102,8 +181,9 @@ class DocumentRepository:
                 """
                 INSERT INTO documents (
                     doc_id, kb_id, policy_code, title, category,
-                    date_basis, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    date_basis, tags_json, has_explicit_policy_code, summary,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     doc_id,
@@ -112,28 +192,122 @@ class DocumentRepository:
                     title,
                     category,
                     date_basis,
+                    json.dumps(norm_tags, ensure_ascii=False),
+                    1 if has_explicit_policy_code else 0,
+                    summary,
                     now,
                     now,
                 ),
             )
             return doc_id
 
-    def find_ready_version_by_sha(
-        self, *, kb_id: str, content_sha256: str
-    ) -> dict | None:
-        """仅在目标知识库内检查重复内容，防止跨空间探测泄露。"""
-
+    def get_document(self, doc_id: str) -> dict | None:
         with self.db.connect() as conn:
             row = conn.execute(
-                """
-                SELECT v.*, d.policy_code, d.title, d.category, d.date_basis
-                FROM document_versions v
-                JOIN documents d ON d.doc_id = v.doc_id
-                WHERE v.kb_id = ? AND v.content_sha256 = ? AND v.index_status = 'ready'
-                """,
-                (kb_id, content_sha256),
+                "SELECT * FROM documents WHERE doc_id = ?", (doc_id,)
             ).fetchone()
-        return dict(row) if row else None
+            if not row:
+                return None
+            doc = dict(row)
+            doc["tags"] = json.loads(doc.pop("tags_json", "[]") or "[]")
+            doc["has_explicit_policy_code"] = bool(
+                doc.get("has_explicit_policy_code", 0)
+            )
+            active_ver = conn.execute(
+                """
+                SELECT version_id, version_label, filename, index_status, updated_at
+                FROM document_versions
+                WHERE doc_id = ? AND index_status = 'ready' AND is_active = 1
+                ORDER BY created_at DESC LIMIT 1
+                """,
+                (doc_id,),
+            ).fetchone()
+            doc["active_ready_version"] = dict(active_ver) if active_ver else None
+        return doc
+
+    def update_document_tags(
+        self, *, doc_id: str, tags: Sequence[str]
+    ) -> list[str]:
+        norm = normalize_tags(tags)
+        now = utc_now_iso()
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE documents SET tags_json = ?, updated_at = ? WHERE doc_id = ?",
+                (json.dumps(norm, ensure_ascii=False), now, doc_id),
+            )
+        return norm
+
+    def list_tags_for_kb(self, kb_id: str) -> list[dict]:
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT d.tags_json
+                FROM documents d
+                WHERE d.kb_id = ?
+                  AND EXISTS (
+                      SELECT 1 FROM document_versions dv
+                      WHERE dv.doc_id = d.doc_id AND dv.index_status != 'deleted'
+                  )
+                """,
+                (kb_id,),
+            ).fetchall()
+        counts: dict[str, int] = {}
+        for r in rows:
+            for tag in json.loads(r["tags_json"] or "[]"):
+                counts[tag] = counts.get(tag, 0) + 1
+        return [
+            {"tag": tag, "count": cnt}
+            for tag, cnt in sorted(counts.items(), key=lambda x: (-x[1], x[0]))
+        ]
+
+    def find_ready_version_by_sha(
+        self,
+        *,
+        kb_id: str,
+        content_sha256: str,
+        exclude_doc_id: str | None = None,
+    ) -> dict | None:
+        """仅在目标知识库的活跃就绪版本内检查重复内容，防止跨空间探测泄露。"""
+
+        with self.db.connect() as conn:
+            if exclude_doc_id:
+                row = conn.execute(
+                    """
+                    SELECT v.*, d.policy_code, d.title, d.category, d.date_basis,
+                           d.tags_json, d.has_explicit_policy_code, d.summary
+                    FROM document_versions v
+                    JOIN documents d ON d.doc_id = v.doc_id
+                    WHERE v.kb_id = ?
+                      AND v.content_sha256 = ?
+                      AND v.index_status = 'ready'
+                      AND v.is_active = 1
+                      AND v.doc_id != ?
+                    """,
+                    (kb_id, content_sha256, exclude_doc_id),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """
+                    SELECT v.*, d.policy_code, d.title, d.category, d.date_basis,
+                           d.tags_json, d.has_explicit_policy_code, d.summary
+                    FROM document_versions v
+                    JOIN documents d ON d.doc_id = v.doc_id
+                    WHERE v.kb_id = ?
+                      AND v.content_sha256 = ?
+                      AND v.index_status = 'ready'
+                      AND v.is_active = 1
+                    """,
+                    (kb_id, content_sha256),
+                ).fetchone()
+        return self._enrich_version_dict(row) if row else None
+
+    def next_revision_label(self, doc_id: str) -> str:
+        with self.db.connect() as conn:
+            cnt = conn.execute(
+                "SELECT COUNT(*) AS c FROM document_versions WHERE doc_id = ?",
+                (doc_id,),
+            ).fetchone()["c"]
+        return f"v{int(cnt) + 1}.0"
 
     def create_version_and_job(
         self,
@@ -150,9 +324,16 @@ class DocumentRepository:
         effective_from: str | None,
         effective_to: str | None,
         uploaded_by: str,
-    ) -> str:
+        is_active: bool = True,
+        location_unit: str = "line",
+        source_origin: str = "upload",
+        source_meta: dict | None = None,
+    ) -> tuple[str, str]:
+        """创建版本与首个处理任务，返回 ``(job_id, attempt_token)``。"""
+
         now = utc_now_iso()
         job_id = f"job_{uuid.uuid4().hex[:12]}"
+        attempt_token = f"att_{uuid.uuid4().hex[:12]}"
         with self.db.connect() as conn:
             conn.execute(
                 """
@@ -161,8 +342,13 @@ class DocumentRepository:
                     file_format, file_size, content_sha256, save_path,
                     effective_from, effective_to, index_status, error_message,
                     chunk_count, rule_count, attempt_count, uploaded_by,
+                    is_active, location_unit, source_origin, source_meta_json,
+                    attempt_token, superseded_by,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, 0, 0, 1, ?, ?, ?)
+                ) VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL,
+                    0, 0, 1, ?, ?, ?, ?, ?, ?, NULL, ?, ?
+                )
                 """,
                 (
                     version_id,
@@ -177,6 +363,11 @@ class DocumentRepository:
                     effective_from,
                     effective_to,
                     uploaded_by,
+                    1 if is_active else 0,
+                    location_unit,
+                    source_origin,
+                    json.dumps(source_meta or {}, ensure_ascii=False),
+                    attempt_token,
                     now,
                     now,
                 ),
@@ -190,7 +381,7 @@ class DocumentRepository:
                 """,
                 (job_id, version_id, kb_id, uploaded_by, now),
             )
-        return job_id
+        return job_id, attempt_token
 
     def start_retry_job(
         self,
@@ -202,14 +393,16 @@ class DocumentRepository:
         new_sha256: str | None = None,
         new_file_size: int | None = None,
         new_filename: str | None = None,
+        new_file_format: str | None = None,
         effective_from: str | None = None,
         effective_to: str | None = None,
         version_label: str | None = None,
-    ) -> tuple[str, int]:
-        """开启一次新的重试任务，递增 attempt_count 并重置处理状态。"""
+    ) -> tuple[str, int, str]:
+        """开启新重试任务，刷新 attempt_token 以阻断任何迟到旧任务回写。"""
 
         now = utc_now_iso()
         job_id = f"job_{uuid.uuid4().hex[:12]}"
+        attempt_token = f"att_{uuid.uuid4().hex[:12]}"
         with self.db.connect() as conn:
             row = conn.execute(
                 "SELECT attempt_count FROM document_versions WHERE version_id = ?",
@@ -220,9 +413,10 @@ class DocumentRepository:
                 "index_status = 'parsing'",
                 "error_message = NULL",
                 "attempt_count = ?",
+                "attempt_token = ?",
                 "updated_at = ?",
             ]
-            params: list = [attempt, now]
+            params: list = [attempt, attempt_token, now]
             if new_save_path is not None:
                 updates.append("save_path = ?")
                 params.append(new_save_path)
@@ -235,6 +429,9 @@ class DocumentRepository:
             if new_filename is not None:
                 updates.append("filename = ?")
                 params.append(new_filename)
+            if new_file_format is not None:
+                updates.append("file_format = ?")
+                params.append(new_file_format)
             if effective_from is not None:
                 updates.append("effective_from = ?")
                 params.append(effective_from or None)
@@ -258,24 +455,42 @@ class DocumentRepository:
                 """,
                 (job_id, version_id, kb_id, attempt, triggered_by, now),
             )
-        return job_id, attempt
+        return job_id, attempt, attempt_token
 
     def update_job_stage(
-        self, *, job_id: str, version_id: str, stage: str, index_status: str
+        self,
+        *,
+        job_id: str,
+        version_id: str,
+        stage: str,
+        index_status: str,
+        attempt_token: str | None = None,
     ) -> None:
         now = utc_now_iso()
         with self.db.connect() as conn:
+            if attempt_token is not None:
+                cur = conn.execute(
+                    """
+                    UPDATE document_versions
+                    SET index_status = ?, updated_at = ?
+                    WHERE version_id = ? AND attempt_token = ?
+                    """,
+                    (index_status, now, version_id, attempt_token),
+                )
+                if cur.rowcount == 0:
+                    raise StaleTaskError("该处理任务已被更新的重试任务取代")
+            else:
+                conn.execute(
+                    """
+                    UPDATE document_versions
+                    SET index_status = ?, updated_at = ?
+                    WHERE version_id = ?
+                    """,
+                    (index_status, now, version_id),
+                )
             conn.execute(
                 "UPDATE ingestion_jobs SET stage = ? WHERE job_id = ?",
                 (stage, job_id),
-            )
-            conn.execute(
-                """
-                UPDATE document_versions
-                SET index_status = ?, updated_at = ?
-                WHERE version_id = ?
-                """,
-                (index_status, now, version_id),
             )
 
     def complete_version_atomic(
@@ -294,45 +509,79 @@ class DocumentRepository:
         effective_to: str | None,
         chunks: list[dict],
         rules: list[dict],
+        attempt_token: str | None = None,
+        location_unit: str = "line",
+        summary: str = "",
+        has_explicit_policy_code: bool = False,
+        supersede_previous: bool = False,
     ) -> None:
-        """在单个 SQLite 事务中原子替换分块、向量与规则，并切换为 ready。
-
-        若触发同库重复 SHA 约束或任何写入异常，事务自动回滚，绝不残留半成品索引。
-        """
+        """在单个 SQLite 事务中验证令牌、原子替换分块/向量/规则并按需替代旧版。"""
 
         now = utc_now_iso()
         with self.db.connect() as conn:
-            # 更新逻辑文档标题/文号（若不同文档已占同 policy_code，重新挂接到目标 doc_id）
-            existing_doc = conn.execute(
-                "SELECT doc_id FROM documents WHERE kb_id = ? AND policy_code = ?",
-                (kb_id, policy_code),
-            ).fetchone()
+            if attempt_token is not None:
+                ver_row = conn.execute(
+                    "SELECT attempt_token FROM document_versions WHERE version_id = ?",
+                    (version_id,),
+                ).fetchone()
+                if ver_row is None or ver_row["attempt_token"] != attempt_token:
+                    raise StaleTaskError("任务已过时，已放弃回写以保护新版本")
+
+            # 更新逻辑文档归属（仅对显式 policy_code 合并到目标逻辑文档）
             target_doc_id = doc_id
-            if existing_doc and existing_doc["doc_id"] != doc_id:
-                target_doc_id = existing_doc["doc_id"]
-                conn.execute(
-                    "UPDATE document_versions SET doc_id = ? WHERE version_id = ?",
-                    (target_doc_id, version_id),
-                )
-                # 若原先占位 doc_id 无任何版本引用则顺带清理
-                remaining = conn.execute(
-                    "SELECT COUNT(*) AS c FROM document_versions WHERE doc_id = ?",
-                    (doc_id,),
-                ).fetchone()["c"]
-                if remaining == 0:
+            if has_explicit_policy_code:
+                existing_doc = conn.execute(
+                    "SELECT doc_id FROM documents WHERE kb_id = ? AND policy_code = ?",
+                    (kb_id, policy_code),
+                ).fetchone()
+                if existing_doc and existing_doc["doc_id"] != doc_id:
+                    target_doc_id = existing_doc["doc_id"]
                     conn.execute(
-                        "DELETE FROM documents WHERE doc_id = ?", (doc_id,)
+                        "UPDATE document_versions SET doc_id = ? WHERE version_id = ?",
+                        (target_doc_id, version_id),
                     )
+                    remaining = conn.execute(
+                        "SELECT COUNT(*) AS c FROM document_versions WHERE doc_id = ?",
+                        (doc_id,),
+                    ).fetchone()["c"]
+                    if remaining == 0:
+                        conn.execute(
+                            "DELETE FROM documents WHERE doc_id = ?", (doc_id,)
+                        )
+
             conn.execute(
                 """
                 UPDATE documents
-                SET policy_code = ?, title = ?, category = ?, date_basis = ?, updated_at = ?
+                SET policy_code = ?, title = ?, category = ?, date_basis = ?,
+                    has_explicit_policy_code = CASE WHEN ? = 1 THEN 1 ELSE has_explicit_policy_code END,
+                    summary = CASE WHEN ? != '' THEN ? ELSE summary END,
+                    updated_at = ?
                 WHERE doc_id = ?
                 """,
-                (policy_code, title, category, date_basis, now, target_doc_id),
+                (
+                    policy_code,
+                    title,
+                    category,
+                    date_basis,
+                    1 if has_explicit_policy_code else 0,
+                    summary,
+                    summary,
+                    now,
+                    target_doc_id,
+                ),
             )
 
-            # 清理该版本历史遗留分块与规则（保障重试幂等）
+            # 文档原地更新成功时，在同一事务内将同文档先前活跃版本标为历史已替代（保留可溯源）
+            if supersede_previous:
+                conn.execute(
+                    """
+                    UPDATE document_versions
+                    SET is_active = 0, superseded_by = ?, updated_at = ?
+                    WHERE doc_id = ? AND version_id != ? AND is_active = 1
+                    """,
+                    (version_id, now, target_doc_id, version_id),
+                )
+
             conn.execute(
                 "DELETE FROM policy_rules WHERE version_id = ?", (version_id,)
             )
@@ -350,8 +599,9 @@ class DocumentRepository:
                         chunk_id, version_id, doc_id, kb_id, chunk_index,
                         clause_code, section_path, heading, content,
                         parent_content, line_start, line_end,
+                        page_number, paragraph_start, paragraph_end,
                         vector_blob, embedding_backend
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         chunk["chunk_id"],
@@ -366,6 +616,9 @@ class DocumentRepository:
                         chunk["parent_content"],
                         chunk["line_start"],
                         chunk["line_end"],
+                        chunk.get("page_number"),
+                        chunk.get("paragraph_start"),
+                        chunk.get("paragraph_end"),
                         sqlite3.Binary(vector_bytes),
                         chunk["embedding_backend"],
                     ),
@@ -407,29 +660,40 @@ class DocumentRepository:
                     ),
                 )
 
-            conn.execute(
-                """
+            where_clause = "WHERE version_id = ?"
+            params: list = [
+                version_label,
+                effective_from,
+                effective_to,
+                location_unit,
+                len(chunks),
+                len(rules),
+                now,
+                version_id,
+            ]
+            if attempt_token is not None:
+                where_clause += " AND attempt_token = ?"
+                params.append(attempt_token)
+            cur = conn.execute(
+                f"""
                 UPDATE document_versions
                 SET version_label = ?,
                     effective_from = ?,
                     effective_to = ?,
+                    location_unit = ?,
+                    is_active = 1,
                     index_status = 'ready',
                     error_message = NULL,
                     chunk_count = ?,
                     rule_count = ?,
                     updated_at = ?
-                WHERE version_id = ?
+                {where_clause}
                 """,
-                (
-                    version_label,
-                    effective_from,
-                    effective_to,
-                    len(chunks),
-                    len(rules),
-                    now,
-                    version_id,
-                ),
+                params,
             )
+            if cur.rowcount == 0:
+                raise StaleTaskError("任务已过时，条件更新未命中")
+
             conn.execute(
                 """
                 UPDATE ingestion_jobs
@@ -448,19 +712,39 @@ class DocumentRepository:
         error_message: str,
         effective_from: str | None = None,
         effective_to: str | None = None,
+        attempt_token: str | None = None,
+        keep_inactive: bool = False,
     ) -> None:
-        """记录解析或索引失败状态并清除半成品分块，不将失败版本标为可用。"""
+        """记录失败状态并清除半成品分块；若已被新任务取代则不覆盖新状态。"""
 
         now = utc_now_iso()
         with self.db.connect() as conn:
+            if attempt_token is not None:
+                row = conn.execute(
+                    "SELECT attempt_token FROM document_versions WHERE version_id = ?",
+                    (version_id,),
+                ).fetchone()
+                if row is None or row["attempt_token"] != attempt_token:
+                    conn.execute(
+                        """
+                        UPDATE ingestion_jobs
+                        SET stage = 'failed', status = 'failed',
+                            error_message = ?, finished_at = ?
+                        WHERE job_id = ?
+                        """,
+                        (f"已忽略迟到失败：{error_message}", now, job_id),
+                    )
+                    return
+
             conn.execute(
                 "DELETE FROM policy_rules WHERE version_id = ?", (version_id,)
             )
             conn.execute(
                 "DELETE FROM chunks WHERE version_id = ?", (version_id,)
             )
+            active_sql = ", is_active = 0" if keep_inactive else ""
             conn.execute(
-                """
+                f"""
                 UPDATE document_versions
                 SET index_status = 'failed',
                     error_message = ?,
@@ -469,6 +753,7 @@ class DocumentRepository:
                     effective_from = COALESCE(?, effective_from),
                     effective_to = COALESCE(?, effective_to),
                     updated_at = ?
+                    {active_sql}
                 WHERE version_id = ?
                 """,
                 (
@@ -493,45 +778,137 @@ class DocumentRepository:
         with self.db.connect() as conn:
             row = conn.execute(
                 """
-                SELECT v.*, d.policy_code, d.title, d.category, d.date_basis
+                SELECT v.*, d.policy_code, d.title, d.category, d.date_basis,
+                       d.tags_json, d.has_explicit_policy_code, d.summary
                 FROM document_versions v
                 JOIN documents d ON d.doc_id = v.doc_id
                 WHERE v.version_id = ? AND v.index_status != 'deleted'
                 """,
                 (version_id,),
             ).fetchone()
-        return dict(row) if row else None
+        return self._enrich_version_dict(row) if row else None
 
-    def list_versions_for_kb(self, kb_id: str) -> list[dict]:
+    def list_versions_for_document(self, doc_id: str) -> list[dict]:
         with self.db.connect() as conn:
             rows = conn.execute(
                 """
-                SELECT v.*, d.policy_code, d.title, d.category, d.date_basis
+                SELECT v.*, d.policy_code, d.title, d.category, d.date_basis,
+                       d.tags_json, d.has_explicit_policy_code, d.summary
                 FROM document_versions v
                 JOIN documents d ON d.doc_id = v.doc_id
-                WHERE v.kb_id = ? AND v.index_status != 'deleted'
-                ORDER BY d.policy_code ASC, v.effective_from DESC, v.created_at DESC
+                WHERE v.doc_id = ? AND v.index_status != 'deleted'
+                ORDER BY v.created_at DESC, v.rowid DESC
+                """,
+                (doc_id,),
+            ).fetchall()
+        return [self._enrich_version_dict(r) for r in rows]
+
+    def list_versions_for_kb(
+        self,
+        kb_id: str,
+        *,
+        q: str | None = None,
+        status: str | None = None,
+        tag: str | None = None,
+        sort: str = "updated_desc",
+        include_superseded: bool = False,
+    ) -> list[dict]:
+        """支持按文件名/标题搜索、状态过滤、标签过滤与排序的知识库文档列表。"""
+
+        active_filter = (
+            ""
+            if include_superseded
+            else "AND (v.is_active = 1 OR v.index_status IN ('failed', 'queued', 'parsing', 'indexing'))"
+        )
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT v.*, d.policy_code, d.title, d.category, d.date_basis,
+                       d.tags_json, d.has_explicit_policy_code, d.summary,
+                       (SELECT COUNT(*) FROM document_versions dv2
+                        WHERE dv2.doc_id = v.doc_id AND dv2.index_status != 'deleted') AS revision_count,
+                       (SELECT dv3.version_id FROM document_versions dv3
+                        WHERE dv3.doc_id = v.doc_id AND dv3.index_status = 'ready' AND dv3.is_active = 1
+                        ORDER BY dv3.created_at DESC LIMIT 1) AS active_ready_version_id,
+                       (SELECT dv4.version_label FROM document_versions dv4
+                        WHERE dv4.doc_id = v.doc_id AND dv4.index_status = 'ready' AND dv4.is_active = 1
+                        ORDER BY dv4.created_at DESC LIMIT 1) AS active_ready_version_label
+                FROM document_versions v
+                JOIN documents d ON d.doc_id = v.doc_id
+                WHERE v.kb_id = ? AND v.index_status != 'deleted' {active_filter}
                 """,
                 (kb_id,),
             ).fetchall()
-        return [dict(r) for r in rows]
+
+        items = [self._enrich_version_dict(r) for r in rows]
+
+        if status and status != "all":
+            if status == "processing":
+                items = [
+                    it
+                    for it in items
+                    if it["index_status"] in {"queued", "parsing", "indexing"}
+                ]
+            else:
+                items = [it for it in items if it["index_status"] == status]
+
+        if tag and tag.strip():
+            target_tag = tag.strip().casefold()
+            items = [
+                it
+                for it in items
+                if any(t.casefold() == target_tag for t in it["tags"])
+            ]
+
+        if q and q.strip():
+            needle = q.strip().casefold()
+            items = [
+                it
+                for it in items
+                if needle in it["filename"].casefold()
+                or needle in it["title"].casefold()
+                or needle in it["policy_code"].casefold()
+                or needle in (it.get("summary") or "").casefold()
+                or any(needle in t.casefold() for t in it["tags"])
+            ]
+
+        if sort == "updated_asc":
+            items.sort(key=lambda x: x["updated_at"])
+        elif sort == "name_asc":
+            items.sort(key=lambda x: (x["title"].casefold(), x["filename"].casefold()))
+        elif sort == "name_desc":
+            items.sort(
+                key=lambda x: (x["title"].casefold(), x["filename"].casefold()),
+                reverse=True,
+            )
+        elif sort == "size_desc":
+            items.sort(key=lambda x: x["file_size"], reverse=True)
+        else:
+            items.sort(key=lambda x: (x["updated_at"], x["created_at"]), reverse=True)
+
+        return items
 
     def list_versions_for_kbs(self, kb_ids: Sequence[str]) -> list[dict]:
+        """仅返回当前活跃版本供检索与版本解析（屏蔽历史被替代版本与失败的非阻断原地更新）。"""
+
         if not kb_ids:
             return []
         placeholders = ",".join("?" for _ in kb_ids)
         with self.db.connect() as conn:
             rows = conn.execute(
                 f"""
-                SELECT v.*, d.policy_code, d.title, d.category, d.date_basis
+                SELECT v.*, d.policy_code, d.title, d.category, d.date_basis,
+                       d.tags_json, d.has_explicit_policy_code, d.summary
                 FROM document_versions v
                 JOIN documents d ON d.doc_id = v.doc_id
-                WHERE v.kb_id IN ({placeholders}) AND v.index_status != 'deleted'
+                WHERE v.kb_id IN ({placeholders})
+                  AND v.index_status != 'deleted'
+                  AND v.is_active = 1
                 ORDER BY d.policy_code ASC, v.effective_from ASC, v.created_at ASC
                 """,
                 list(kb_ids),
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [self._enrich_version_dict(r) for r in rows]
 
     def list_jobs_for_version(self, version_id: str) -> list[dict]:
         with self.db.connect() as conn:
@@ -548,8 +925,6 @@ class DocumentRepository:
         return [dict(r) for r in rows]
 
     def delete_version(self, version_id: str) -> dict | None:
-        """删除版本及其分块与规则（CASCADE 自动清理），返回原记录以清理磁盘文件。"""
-
         existing = self.get_version(version_id)
         if not existing:
             return None
@@ -568,6 +943,23 @@ class DocumentRepository:
                     (existing["doc_id"],),
                 )
         return existing
+
+    def delete_document(self, doc_id: str) -> tuple[dict | None, list[str]]:
+        """删除逻辑文档及全部版本，返回原文档与待清理的磁盘文件路径列表。"""
+
+        doc = self.get_document(doc_id)
+        if not doc:
+            return None, []
+        with self.db.connect() as conn:
+            paths = [
+                r["save_path"]
+                for r in conn.execute(
+                    "SELECT save_path FROM document_versions WHERE doc_id = ?",
+                    (doc_id,),
+                ).fetchall()
+            ]
+            conn.execute("DELETE FROM documents WHERE doc_id = ?", (doc_id,))
+        return doc, paths
 
     def get_chunks_by_version_ids(
         self, version_ids: Sequence[str]
@@ -623,6 +1015,21 @@ class DocumentRepository:
             for r in rows
         ]
 
+    def list_chunks_for_version(self, version_id: str) -> list[dict]:
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT chunk_id, chunk_index, clause_code, section_path, heading,
+                       content, parent_content, line_start, line_end,
+                       page_number, paragraph_start, paragraph_end
+                FROM chunks
+                WHERE version_id = ?
+                ORDER BY chunk_index ASC
+                """,
+                (version_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def get_chunk_with_meta(self, chunk_id: str) -> dict | None:
         with self.db.connect() as conn:
             row = conn.execute(
@@ -631,9 +1038,11 @@ class DocumentRepository:
                     c.chunk_id, c.version_id, c.doc_id, c.kb_id, c.chunk_index,
                     c.clause_code, c.section_path, c.heading, c.content,
                     c.parent_content, c.line_start, c.line_end,
-                    d.title AS doc_title, d.policy_code, d.date_basis,
+                    c.page_number, c.paragraph_start, c.paragraph_end,
+                    d.title AS doc_title, d.policy_code, d.date_basis, d.tags_json,
                     v.version_label, v.effective_from, v.effective_to,
-                    v.index_status, v.filename, v.save_path,
+                    v.index_status, v.is_active, v.filename, v.file_format,
+                    v.location_unit, v.source_origin, v.save_path,
                     kb.name AS kb_name
                 FROM chunks c
                 JOIN document_versions v ON v.version_id = c.version_id
@@ -643,7 +1052,180 @@ class DocumentRepository:
                 """,
                 (chunk_id,),
             ).fetchone()
-        return dict(row) if row else None
+        if not row:
+            return None
+        data = dict(row)
+        data["tags"] = json.loads(data.pop("tags_json", "[]") or "[]")
+        data["is_active"] = bool(data.get("is_active", 1))
+        data["location_label"] = format_location_label(
+            location_unit=data.get("location_unit") or "line",
+            clause_code=data.get("clause_code") or "",
+            line_start=data["line_start"],
+            line_end=data["line_end"],
+            page_number=data.get("page_number"),
+            paragraph_start=data.get("paragraph_start"),
+            paragraph_end=data.get("paragraph_end"),
+        )
+        return data
+
+    def recent_documents(self, *, user_id: str, is_admin: bool, limit: int) -> list[dict]:
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                WITH ranked AS (
+                    SELECT d.doc_id, d.title, kb.kb_id, kb.name AS kb_name, v.version_id, v.updated_at,
+                           ROW_NUMBER() OVER (PARTITION BY d.doc_id ORDER BY v.updated_at DESC, v.rowid DESC) AS rn
+                    FROM document_versions v
+                    JOIN documents d ON d.doc_id=v.doc_id
+                    JOIN knowledge_bases kb ON kb.kb_id=v.kb_id
+                    WHERE v.is_active=1 AND v.index_status='ready'
+                      AND (? OR EXISTS (SELECT 1 FROM kb_memberships m WHERE m.user_id=? AND m.kb_id=v.kb_id))
+                )
+                SELECT * FROM ranked WHERE rn=1 ORDER BY updated_at DESC, doc_id LIMIT ?
+                """, (is_admin, user_id, limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def search_chunks_in_kb(
+        self,
+        *,
+        kb_id: str | None = None,
+        user_id: str | None = None,
+        is_admin: bool = False,
+        query: str,
+        tag: str | None = None,
+        limit: int = 30,
+    ) -> list[dict]:
+        """无需大模型的库内全文检索：仅检索本库活跃且已就绪分块，按精确命中与词元覆盖排序。"""
+
+        cleaned_q = query.strip()
+        if not cleaned_q or (kb_id is None and not user_id):
+            return []
+
+        q_lower = cleaned_q.casefold()
+        tokens = [
+            t.strip().casefold()
+            for t in jieba.cut(cleaned_q)
+            if t.strip() and len(t.strip()) >= 2
+        ]
+        if not tokens:
+            tokens = [q_lower]
+
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    c.chunk_id, c.version_id, c.doc_id, c.kb_id,
+                    c.clause_code, c.section_path, c.heading, c.content,
+                    c.line_start, c.line_end,
+                    c.page_number, c.paragraph_start, c.paragraph_end,
+                    d.title AS doc_title, d.policy_code, d.tags_json,
+                    v.version_label, v.filename, v.file_format, v.location_unit,
+                    kb.name AS kb_name, v.updated_at
+                FROM chunks c
+                JOIN document_versions v ON v.version_id = c.version_id
+                JOIN documents d ON d.doc_id = c.doc_id
+                JOIN knowledge_bases kb ON kb.kb_id = c.kb_id
+                WHERE ((:kb IS NOT NULL AND c.kb_id = :kb)
+                       OR (:kb IS NULL AND (:admin OR EXISTS (
+                           SELECT 1 FROM kb_memberships m WHERE m.user_id=:actor AND m.kb_id=c.kb_id
+                       ))))
+                  AND v.index_status = 'ready'
+                  AND v.is_active = 1
+                """,
+                {"kb": kb_id, "actor": user_id, "admin": is_admin},
+            )
+            return self._rank_matches(rows, q_lower, tokens, tag, limit, kb_id is None)
+
+    @staticmethod
+    def _rank_matches(rows, q_lower, tokens, tag, limit, workspace) -> list[dict]:
+
+        target_tag = tag.strip().casefold() if tag and tag.strip() else None
+        scored: list[tuple[float, dict]] = []
+        best = {}
+        for r in rows:
+            doc_tags = json.loads(r["tags_json"] or "[]")
+            if target_tag and not any(t.casefold() == target_tag for t in doc_tags):
+                continue
+
+            haystack = f"{r['doc_title']} {r['filename']} {r['section_path']} {r['content']}".casefold()
+            exact_hit = q_lower in haystack
+            token_hits = sum(1 for tok in tokens if tok in haystack)
+            if not exact_hit and token_hits == 0:
+                continue
+
+            score = (5.0 if exact_hit else 0.0) + (token_hits / len(tokens)) * 3.0
+            if q_lower in r["doc_title"].casefold() or q_lower in r["filename"].casefold():
+                score += 1.5
+
+            # 截取围绕首个命中词的干净摘要
+            content = r["content"]
+            content_low = content.casefold()
+            pos = content_low.find(q_lower)
+            if pos < 0:
+                for tok in tokens:
+                    pos = content_low.find(tok)
+                    if pos >= 0:
+                        break
+            if pos >= 0:
+                start = max(0, pos - 60)
+                end = min(len(content), pos + 180)
+                snippet = (
+                    ("..." if start > 0 else "")
+                    + content[start:end].strip()
+                    + ("..." if end < len(content) else "")
+                )
+            else:
+                snippet = content[:200].strip() + ("..." if len(content) > 200 else "")
+
+            if workspace:
+                key = (score, pos >= 0, r["updated_at"], -r["line_start"], r["chunk_id"])
+                if r["doc_id"] not in best or key > best[r["doc_id"]][0]:
+                    best[r["doc_id"]] = key, {
+                        "kb_id": r["kb_id"], "kb_name": r["kb_name"], "title": r["doc_title"],
+                        "doc_id": r["doc_id"], "version_id": r["version_id"],
+                        "chunk_id": r["chunk_id"], "excerpt": snippet, "updated_at": r["updated_at"],
+                    }
+                continue
+
+            scored.append(
+                (
+                    score,
+                    {
+                        "chunk_id": r["chunk_id"],
+                        "version_id": r["version_id"],
+                        "doc_id": r["doc_id"],
+                        "kb_id": r["kb_id"],
+                        "doc_title": r["doc_title"],
+                        "filename": r["filename"],
+                        "file_format": r["file_format"],
+                        "version_label": r["version_label"],
+                        "tags": doc_tags,
+                        "section_path": r["section_path"],
+                        "clause_code": r["clause_code"],
+                        "location_unit": r["location_unit"] or "line",
+                        "location_label": format_location_label(
+                            location_unit=r["location_unit"] or "line",
+                            clause_code=r["clause_code"] or "",
+                            line_start=r["line_start"],
+                            line_end=r["line_end"],
+                            page_number=r["page_number"],
+                            paragraph_start=r["paragraph_start"],
+                            paragraph_end=r["paragraph_end"],
+                        ),
+                        "line_start": r["line_start"],
+                        "line_end": r["line_end"],
+                        "page_number": r["page_number"],
+                        "snippet": snippet,
+                        "score": round(score, 3),
+                    },
+                )
+            )
+
+        if workspace:
+            return [doc for _, doc in sorted(best.values(), key=lambda x: x[0], reverse=True)[:limit]]
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return [item for _, item in scored[:limit]]
 
     def get_rules_by_version_ids(
         self, version_ids: Sequence[str], *, confirmed_only: bool = True

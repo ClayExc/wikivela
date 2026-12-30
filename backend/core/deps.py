@@ -70,6 +70,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         doc_repo=doc_repo,
         space_repo=space_repo,
         space_service=space_service,
+        session_repo=session_repo,
         audit_repo=audit_repo,
         embedder=embedder,
     )

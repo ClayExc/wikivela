@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 
 class ChatRequest(BaseModel):
+    document_ids: list[str] | None = Field(default=None, min_length=1, max_length=50)
     query: str = Field(..., min_length=1, max_length=2000)
     kb_ids: list[str] = Field(default_factory=list)
     apply_date: str | None = Field(
@@ -76,6 +77,7 @@ class RetrievalCandidateTrace(BaseModel):
 
 
 class RetrievalTraceView(BaseModel):
+    followup_source: str | None = None
     retrieval_mode: str
     embedding_backend: str
     is_neural_embedding: bool
@@ -125,6 +127,7 @@ class SessionMessageView(BaseModel):
 
 
 class SessionDetailResponse(BaseModel):
+    document_ids: list[str] = Field(default_factory=list)
     session_id: str
     title: str
     kb_ids: list[str]

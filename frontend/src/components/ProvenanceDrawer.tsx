@@ -1,183 +1,327 @@
 import { useEffect, useState } from "react";
-import { BookOpen, Calendar, FileText, Lock, X } from "lucide-react";
+import {
+  ArrowLeft,
+  Download,
+  FileText,
+  History,
+  Lock,
+  X,
+} from "lucide-react";
 import { api, ApiError } from "../lib/api";
-import type { ChunkDetailResponse } from "../types";
+import type { ChunkDetailResponse, VersionSourceResponse } from "../types";
 
 interface ProvenanceDrawerProps {
-  chunkId: string | null;
+  chunkId?: string | null;
+  versionId?: string | null;
+  backLabel?: string;
   onClose: () => void;
 }
 
-export function ProvenanceDrawer({ chunkId, onClose }: ProvenanceDrawerProps) {
-  const [detail, setDetail] = useState<ChunkDetailResponse | null>(null);
-  const [fullSource, setFullSource] = useState<string | null>(null);
+export function ProvenanceDrawer({
+  chunkId = null,
+  versionId = null,
+  backLabel = "返回原问题",
+  onClose,
+}: ProvenanceDrawerProps) {
+  const [chunkDetail, setChunkDetail] = useState<ChunkDetailResponse | null>(null);
+  const [sourceDoc, setSourceDoc] = useState<VersionSourceResponse | null>(null);
   const [showFull, setShowFull] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<{ status: number; message: string } | null>(null);
 
+  const isOpen = Boolean(chunkId || versionId);
+
   useEffect(() => {
-    if (!chunkId) {
-      setDetail(null);
-      setFullSource(null);
+    if (!chunkId && !versionId) {
+      setChunkDetail(null);
+      setSourceDoc(null);
       setShowFull(false);
       setError(null);
       return;
     }
+
     let cancelled = false;
     setLoading(true);
     setError(null);
-    setShowFull(false);
-    setFullSource(null);
+    setChunkDetail(null);
+    setSourceDoc(null);
+    setShowFull(Boolean(!chunkId && versionId));
 
-    api
-      .getChunkDetail(chunkId)
-      .then((res) => {
-        if (!cancelled) setDetail(res);
-      })
-      .catch((err) => {
+    async function load() {
+      try {
+        if (chunkId) {
+          const detail = await api.getChunkDetail(chunkId);
+          if (!cancelled) setChunkDetail(detail);
+        } else if (versionId) {
+          const doc = await api.getVersionSource(versionId);
+          if (!cancelled) setSourceDoc(doc);
+        }
+      } catch (err) {
         if (!cancelled) {
-          setDetail(null);
           if (err instanceof ApiError) {
             setError({ status: err.status, message: err.message });
           } else {
-            setError({ status: 500, message: "读取原文段落失败" });
+            setError({ status: 500, message: "读取原文失败，请稍后重试" });
           }
         }
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setLoading(false);
-      });
+      }
+    }
 
+    void load();
     return () => {
       cancelled = true;
     };
-  }, [chunkId]);
+  }, [chunkId, versionId]);
 
-  if (!chunkId) return null;
+  if (!isOpen) return null;
+
+  const activeVersionId = chunkDetail?.version_id ?? sourceDoc?.version_id ?? null;
+  const activeFilename = chunkDetail?.filename ?? sourceDoc?.filename ?? "document";
+  const activeFormat = (
+    chunkDetail?.file_format ??
+    sourceDoc?.file_format ??
+    "md"
+  ).toLowerCase();
+  const isHistorical =
+    (chunkDetail && chunkDetail.is_active === false) ||
+    (sourceDoc && sourceDoc.is_active === false);
 
   async function toggleFullSource() {
-    if (!detail) return;
-    if (showFull) {
+    if (!activeVersionId) return;
+    if (showFull && chunkDetail) {
       setShowFull(false);
       return;
     }
-    if (fullSource !== null) {
+    if (sourceDoc) {
       setShowFull(true);
       return;
     }
     try {
-      const res = await api.getVersionSource(detail.version_id);
-      setFullSource(res.content);
+      const res = await api.getVersionSource(activeVersionId);
+      setSourceDoc(res);
       setShowFull(true);
     } catch (err) {
       setError({
         status: err instanceof ApiError ? err.status : 500,
-        message: err instanceof ApiError ? err.message : "加载全文失败",
+        message: err instanceof ApiError ? err.message : "加载全文失败，请稍后重试",
       });
+    }
+  }
+
+  async function handleDownload() {
+    if (!activeVersionId) return;
+    setDownloading(true);
+    try {
+      await api.downloadVersionFile(activeVersionId, activeFilename);
+    } catch (err) {
+      setError({
+        status: err instanceof ApiError ? err.status : 500,
+        message: err instanceof ApiError ? err.message : "下载原文件失败，请重试",
+      });
+    } finally {
+      setDownloading(false);
     }
   }
 
   return (
     <aside
-      aria-label="原文条款核对抽屉"
-      className="w-full lg:w-[400px] shrink-0 bg-white border-l border-slate-200 flex flex-col h-full overflow-hidden"
+      aria-label="查看原文面板"
+      className="fixed inset-0 z-40 lg:static lg:inset-auto lg:z-auto w-full lg:w-[440px] shrink-0 bg-white lg:border-l border-slate-200/80 flex flex-col h-full overflow-hidden"
     >
-      <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
+      <div className="h-12 px-4 border-b border-slate-200/80 flex items-center justify-between gap-2 bg-white shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <BookOpen className="w-4 h-4 text-teal-700 shrink-0" />
-          <h3 className="text-sm font-semibold text-slate-900 truncate">原文条款核对</h3>
+          <button
+            type="button"
+            onClick={onClose}
+            className="lg:hidden inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            {backLabel}
+          </button>
+          <h3 className="text-[13px] font-semibold text-slate-900 truncate">
+            查看原文
+          </h3>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="关闭原文抽屉"
-          className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          {activeVersionId && !error && (
+            <button
+              type="button"
+              disabled={downloading}
+              onClick={() => void handleDownload()}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 hover:bg-slate-100 px-2.5 py-1 text-xs text-slate-700 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              下载原文件
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭原文"
+            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {loading && (
-          <p className="text-xs text-slate-500">正在服务端实时核验权限并加载原文段落...</p>
-        )}
+      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        {loading && <p className="text-xs text-slate-500">正在加载原文…</p>}
 
         {error && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 space-y-2">
+          <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-4 space-y-2.5">
             <div className="flex items-center gap-2 text-rose-800 text-sm font-medium">
-              <Lock className="w-4 h-4" />
-              {error.status === 403 ? "访问已被服务端拒绝 (403)" : "无法打开该段落"}
+              <Lock className="w-4 h-4 shrink-0" />
+              {error.status === 403 ? "无权查看这篇文档" : "无法打开文档"}
             </div>
-            <p className="text-xs text-rose-700">{error.message}</p>
+            <p className="text-xs text-rose-700 leading-relaxed">
+              {error.status === 403
+                ? `${error.message}。请联系知识库管理员确认访问权限。`
+                : error.message}
+            </p>
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex items-center gap-1 rounded-lg bg-white border border-rose-200 px-3 py-1.5 text-xs text-rose-800 hover:bg-rose-100 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              {backLabel}
+            </button>
           </div>
         )}
 
-        {detail && (
+        {(chunkDetail || sourceDoc) && !error && (
           <>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium text-teal-800 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded">
-                  {detail.kb_name}
+            <div className="pb-3.5 border-b border-slate-200/80 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                <span className="uppercase font-medium text-slate-600">
+                  {activeFormat}
                 </span>
-                <span className="text-[11px] font-mono text-slate-600">
-                  {detail.policy_code} · {detail.version_label}
-                </span>
-              </div>
-              <div className="text-sm font-semibold text-slate-900">{detail.doc_title}</div>
-              <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
-                <span className="inline-flex items-center gap-1">
-                  <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                  生效区间：
-                  {detail.effective_from || "未限"} ~ {detail.effective_to || "长期有效"}
-                </span>
-                <span>按{detail.date_basis}判断</span>
-              </div>
-              <div className="text-[11px] text-slate-500">
-                定位：{detail.section_path}（原文第 {detail.line_start} - {detail.line_end} 行）
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700">
-                  {showFull ? "整篇制度原文（高亮命中行）" : "命中条款原文"}
-                </span>
-                <button
-                  type="button"
-                  onClick={toggleFullSource}
-                  className="inline-flex items-center gap-1 text-xs text-teal-700 hover:underline cursor-pointer"
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  {showFull ? "仅看命中条款" : "展开整篇原文"}
-                </button>
+                <span>·</span>
+                <span>{chunkDetail?.version_label ?? sourceDoc?.version_label}</span>
+                {chunkDetail?.kb_name && (
+                  <>
+                    <span>·</span>
+                    <span className="text-teal-800">{chunkDetail.kb_name}</span>
+                  </>
+                )}
+                {isHistorical && (
+                  <span className="inline-flex items-center gap-1 text-[11px] text-amber-800">
+                    <History className="w-3 h-3" />
+                    历史版本
+                  </span>
+                )}
               </div>
 
-              {showFull && fullSource !== null ? (
-                <div className="rounded-xl border border-slate-200 bg-slate-950 text-slate-100 p-3 text-xs font-mono overflow-x-auto leading-relaxed">
-                  {fullSource.split("\n").map((line, idx) => {
-                    const lineNo = idx + 1;
-                    const highlighted =
-                      lineNo >= detail.line_start && lineNo <= detail.line_end;
-                    return (
-                      <div
-                        key={lineNo}
-                        className={`flex gap-3 px-1.5 rounded ${
-                          highlighted ? "bg-teal-500/25 text-teal-100" : ""
-                        }`}
-                      >
-                        <span className="w-7 shrink-0 text-right text-slate-500 select-none">
-                          {lineNo}
-                        </span>
-                        <span className="whitespace-pre-wrap break-words">{line || " "}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="rounded-xl border border-teal-200 bg-teal-50/30 p-3.5 text-xs text-slate-800 whitespace-pre-wrap leading-relaxed font-mono">
-                  {detail.parent_content}
+              <div className="text-[15px] font-semibold text-slate-900">
+                {chunkDetail?.doc_title ?? sourceDoc?.doc_title}
+              </div>
+              <div className="text-xs text-slate-400 truncate">
+                {activeFilename}
+              </div>
+
+              {chunkDetail && (
+                <div className="text-xs text-teal-900 bg-[#f3faf8] border border-teal-200/80 rounded-lg px-2.5 py-1.5 mt-1">
+                  定位：{chunkDetail.section_path}
+                  {chunkDetail.location_label
+                    ? ` · ${chunkDetail.location_label}`
+                    : ""}
                 </div>
               )}
+
+              {(chunkDetail?.effective_from || sourceDoc?.effective_from) && (
+                <div className="text-xs text-slate-500">
+                  生效区间：
+                  {chunkDetail?.effective_from ?? sourceDoc?.effective_from} ~{" "}
+                  {chunkDetail?.effective_to ?? sourceDoc?.effective_to ?? "长期"}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-600">
+                  {showFull
+                    ? activeFormat === "pdf"
+                      ? "按页提取的正文"
+                      : activeFormat === "docx"
+                        ? "按段落提取的正文"
+                        : "完整原文"
+                    : "命中段落"}
+                </span>
+                {chunkDetail && (
+                  <button
+                    type="button"
+                    onClick={() => void toggleFullSource()}
+                    className="inline-flex items-center gap-1 text-xs text-teal-700 hover:underline cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    {showFull ? "只看命中段落" : "展开完整原文"}
+                  </button>
+                )}
+              </div>
+
+              {showFull && sourceDoc ? (
+                activeFormat === "md" || activeFormat === "txt" ? (
+                  <div className="rounded-xl border border-slate-200/90 bg-[#fafcfc] p-3 text-[12.5px] font-mono text-slate-800 overflow-x-auto leading-[1.7]">
+                    {sourceDoc.content.split("\n").map((line, idx) => {
+                      const lineNo = idx + 1;
+                      const highlighted =
+                        chunkDetail != null &&
+                        lineNo >= chunkDetail.line_start &&
+                        lineNo <= chunkDetail.line_end;
+                      return (
+                        <div
+                          key={lineNo}
+                          className={`flex gap-3 px-1.5 rounded ${
+                            highlighted
+                              ? "bg-teal-100/70 border-l-2 border-teal-700 text-slate-950"
+                              : ""
+                          }`}
+                        >
+                          <span className="w-7 shrink-0 text-right text-slate-400 select-none">
+                            {lineNo}
+                          </span>
+                          <span className="whitespace-pre-wrap break-words">
+                            {line || " "}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {sourceDoc.sections.map((sec) => {
+                      const isHit = chunkDetail?.chunk_id === sec.chunk_id;
+                      return (
+                        <div
+                          key={sec.chunk_id}
+                          className={`rounded-xl border p-3.5 text-[13px] space-y-1.5 ${
+                            isHit
+                              ? "border-teal-400 bg-[#f3faf8]"
+                              : "border-slate-200/80 bg-[#fafcfc]"
+                          }`}
+                        >
+                          <div className="text-xs font-medium text-teal-800">
+                            {sec.location_label}
+                            {sec.section_path ? ` · ${sec.section_path}` : ""}
+                          </div>
+                          <div className="whitespace-pre-wrap text-slate-800 leading-[1.7]">
+                            {sec.text}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )
+              ) : chunkDetail ? (
+                <div className="rounded-xl border border-teal-200/90 bg-[#f7fbfa] p-4 text-[13px] text-slate-800 whitespace-pre-wrap leading-[1.75]">
+                  {chunkDetail.parent_content}
+                </div>
+              ) : null}
             </div>
           </>
         )}

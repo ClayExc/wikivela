@@ -4,6 +4,15 @@
   color-scheme: light;
 }
 
+html,
+body,
+#root {
+  height: 100%;
+  overflow-x: hidden;
+  background-color: #ffffff;
+  color: #1e293b;
+}
+
 body {
   margin: 0;
   font-family:
@@ -13,6 +22,14 @@ body {
     -apple-system,
     BlinkMacSystemFont,
     sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 统一键盘焦点可视轮廓，兼顾浅色工作台美观与可访问性 */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid rgba(15, 118, 110, 0.45);
+  outline-offset: 2px;
 }
 
 /* 细滚动条与独立滚动区域可读性 */

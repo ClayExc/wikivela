@@ -6,6 +6,10 @@ export interface UserProfile {
   system_role: "admin" | "member";
 }
 
+export interface BootstrapStatus {
+  initialized: boolean;
+}
+
 export interface HealthInfo {
   status: string;
   app: string;
@@ -16,7 +20,20 @@ export interface HealthInfo {
   response_mode: "retrieval_preview" | "llm_grounded";
 }
 
+export interface WorkspaceDocument {
+  kb_id: string;
+  kb_name: string;
+  doc_id: string;
+  version_id: string;
+  title: string;
+  updated_at: string;
+  chunk_id?: string | null;
+  excerpt?: string | null;
+}
+
 export interface SpaceSummary {
+  document_count?: number;
+  last_document_at?: string | null;
   kb_id: string;
   name: string;
   description: string;
@@ -58,8 +75,65 @@ export interface DocumentVersionSummary {
   chunk_count: number;
   rule_count: number;
   attempt_count: number;
+  is_active: boolean;
+  location_unit: "line" | "page" | "paragraph" | string;
+  source_origin: "upload" | "saved_answer" | string;
+  source_meta: Record<string, unknown>;
+  superseded_by: string | null;
+  tags: string[];
+  has_explicit_policy_code: boolean;
+  summary: string;
+  revision_count?: number | null;
+  active_ready_version_id?: string | null;
+  active_ready_version_label?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface BatchUploadItemResult {
+  filename: string;
+  outcome: "ready" | "failed" | "duplicate" | "rejected";
+  version_id: string | null;
+  doc_id: string | null;
+  chunk_count: number;
+  error_message: string | null;
+  existing_version_id: string | null;
+  version: DocumentVersionSummary | null;
+}
+
+export interface BatchUploadResponse {
+  total: number;
+  ready_count: number;
+  failed_count: number;
+  duplicate_count: number;
+  rejected_count: number;
+  items: BatchUploadItemResult[];
+}
+
+export interface TagCountItem {
+  tag: string;
+  count: number;
+}
+
+export interface InSpaceSearchHit {
+  chunk_id: string;
+  version_id: string;
+  doc_id: string;
+  kb_id: string;
+  doc_title: string;
+  filename: string;
+  file_format: string;
+  version_label: string;
+  tags: string[];
+  section_path: string;
+  clause_code: string;
+  location_unit: string;
+  location_label: string;
+  line_start: number;
+  line_end: number;
+  page_number: number | null;
+  snippet: string;
+  score: number;
 }
 
 export interface IngestionJobSummary {
@@ -160,6 +234,7 @@ export interface RetrievalCandidateTrace {
 }
 
 export interface RetrievalTraceView {
+  followup_source?: string | null;
   retrieval_mode: string;
   embedding_backend: string;
   is_neural_embedding: boolean;
@@ -233,6 +308,7 @@ export interface SessionMessageView {
 }
 
 export interface SessionDetailResponse {
+  document_ids?: string[];
   session_id: string;
   title: string;
   kb_ids: string[];
@@ -258,9 +334,47 @@ export interface ChunkDetailResponse {
   heading: string;
   line_start: number;
   line_end: number;
+  page_number?: number | null;
+  paragraph_start?: number | null;
+  paragraph_end?: number | null;
+  location_unit?: string;
+  location_label?: string;
+  file_format?: string;
+  is_active?: boolean;
   content: string;
   parent_content: string;
   filename: string;
+}
+
+export interface VersionSourceSection {
+  chunk_id: string;
+  clause_code: string;
+  section_path: string;
+  location_label: string;
+  line_start: number;
+  line_end: number;
+  page_number: number | null;
+  text: string;
+}
+
+export interface VersionSourceResponse {
+  version_id: string;
+  doc_id: string;
+  kb_id: string;
+  doc_title: string;
+  policy_code: string;
+  version_label: string;
+  effective_from: string | null;
+  effective_to: string | null;
+  filename: string;
+  file_format: string;
+  location_unit: string;
+  is_active: boolean;
+  tags: string[];
+  source_origin: string;
+  download_available: boolean;
+  content: string;
+  sections: VersionSourceSection[];
 }
 
 export interface AuditRecord {

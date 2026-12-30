@@ -13,32 +13,32 @@ SUPPORTED_UPLOAD_FORMATS: dict[str, dict[str, str]] = {
     "md": {
         "status": "supported",
         "label": "Markdown (.md)",
-        "note": "首版支持，可按标题与条款号精确定位原文行号并提取结构化规则",
+        "note": "支持章节标题、精确行号定位、表格保真切分与可选规则提取",
+    },
+    "txt": {
+        "status": "supported",
+        "label": "纯文本 (.txt)",
+        "note": "支持 UTF-8 纯文本，按段落与原文行号定位",
     },
     "pdf": {
-        "status": "planned",
+        "status": "supported",
         "label": "PDF (.pdf)",
-        "note": "首版暂未启用，后续版本在完成版面条款定位核验后开放",
+        "note": "支持可提取文字型 PDF 并保留页码定位；扫描图片型 PDF 暂不支持 OCR（不会标为可用）",
     },
     "docx": {
-        "status": "planned",
+        "status": "supported",
         "label": "Word (.docx)",
-        "note": "首版暂未启用，建议导出为结构化 Markdown 后上传",
+        "note": "支持正文段落、标题层级与表格提取，保留段落定位",
     },
     "pptx": {
         "status": "planned",
         "label": "PowerPoint (.pptx)",
-        "note": "首版暂未启用",
+        "note": "暂未启用，建议导出为 PDF 或 Markdown 后上传",
     },
     "xlsx": {
         "status": "planned",
         "label": "Excel (.xlsx)",
-        "note": "首版暂未启用",
-    },
-    "txt": {
-        "status": "planned",
-        "label": "纯文本 (.txt)",
-        "note": "首版暂未启用（缺少章节标题层级，难以稳定定位条款）",
+        "note": "暂未启用，建议整理为 Markdown 表格后上传",
     },
 }
 
@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "WikiVela"
-    app_version: str = "0.1.0"
+    app_version: str = "0.2.0"
     host: str = "127.0.0.1"
     port: int = 8100
     data_dir: str = "./data"
@@ -74,7 +74,6 @@ class Settings(BaseSettings):
     rrf_k: int = 60
     dense_weight: float = 1.0
     sparse_weight: float = 1.2
-    context_dedup_threshold: float = 0.82
     max_chunks_per_doc: int = 3
 
     # 可选大模型（留空时严格运行于「检索预览」模式，绝不伪造大模型效果）
@@ -85,7 +84,9 @@ class Settings(BaseSettings):
 
     # 文档上传边界
     max_upload_bytes: int = 10 * 1024 * 1024
-    allowed_extensions: tuple[str, ...] = Field(default=("md",))
+    allowed_extensions: tuple[str, ...] = Field(
+        default=("md", "txt", "pdf", "docx")
+    )
 
     @property
     def data_path(self) -> Path:

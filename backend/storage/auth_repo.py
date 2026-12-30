@@ -93,6 +93,11 @@ class AuthRepository:
             ).fetchall()
         return [self._row_to_user(r) for r in rows]
 
+    def count_users(self) -> int:
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT COUNT(*) AS c FROM users").fetchone()
+        return int(row["c"]) if row else 0
+
     def create_session(
         self, *, token_hash: str, user_id: str, expires_at: str
     ) -> None:

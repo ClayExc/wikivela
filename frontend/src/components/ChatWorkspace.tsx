@@ -1,171 +1,300 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { DocumentScope } from "./DocumentScope";
+import { useMemo, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
+  ArrowLeft,
+  BookmarkPlus,
+  BookOpen,
   Calendar,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ClipboardList,
-  Database,
-  HelpCircle,
+  Eye,
+  FileUp,
   Lock,
-  MessageSquarePlus,
   Send,
   Square,
-  Trash2,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import type {
   ChatResponse,
   CitationItem,
+  DocumentVersionSummary,
+  HealthInfo,
   SessionMessageView,
-  SessionSummary,
   SpaceSummary,
   UserProfile,
 } from "../types";
 import { AnswerRenderer } from "./AnswerRenderer";
 import { ProvenanceDrawer } from "./ProvenanceDrawer";
+import { SaveAnswerModal } from "./SaveAnswerModal";
 
 interface ChatWorkspaceProps {
   user: UserProfile;
+  health?: HealthInfo | null;
   spaces: SpaceSummary[];
+  initialKbIds?: string[] | null;
+  activeSessionId?: string | null;
+  resetNonce?: number;
+  returnLibrary?: SpaceSummary | null;
+  onActiveSessionChange?: (sessionId: string | null) => void;
+  onReturnToLibrary?: (kbId: string) => void;
+  onAddDocumentsToLibrary?: (kbId: string) => void;
+  onOpenLibrariesHome?: () => void;
+  onSessionsChanged?: () => Promise<void>;
+  onSpacesChanged?: () => Promise<void>;
 }
 
-const STARTER_PROMPTS = [
-  {
-    title: "跨版本申请日切换（V1）",
-    query: "我提交一笔 6000 元差旅报销，需要总监审批吗？",
-    applyDate: "2026-06-30",
-    hint: "先按 2026-06-30 查旧版，再切 2026-07-01 对比新版",
-  },
-  {
-    title: "新版金额边界核验（V2）",
-    query: "新版制度下，单笔报销 7999 元要不要总监审批？",
-    applyDate: "2026-07-15",
-    hint: "可继续追问「改成 8000 元呢？」验证含本数边界",
-  },
-  {
-    title: "报销材料与抽检核对（P1/P2）",
-    query: "大额报销复核和提交需要准备哪些材料与抽检核对要点？",
-    applyDate: "2026-07-15",
-    hint: "生成附出处材料清单；对比普通员工与财务专员可见范围",
-  },
-  {
-    title: "缺申请日追问 / 无依据边界（Q1）",
-    query: "我准备报销 6000 元差旅费，需要总监审批吗？",
-    applyDate: "",
-    hint: "不填申请日，观察系统拒绝猜版本并主动追问申请日",
-  },
-];
-
-function statusBadge(status: string, redacted?: boolean) {
-  if (redacted || status === "redacted") {
-    return {
-      label: "权限已变更 · 内容已隐藏",
-      cls: "bg-slate-100 text-slate-700 border-slate-300",
-    };
-  }
+function statusHint(status: string, redacted?: boolean): string | null {
+  if (redacted || status === "redacted") return "权限已变更，原内容已隐藏";
   switch (status) {
-    case "answered":
-      return { label: "已核验条款", cls: "bg-teal-50 text-teal-800 border-teal-200" };
+    case "needs_document":
+      return "请选择资料";
     case "needs_clarification":
-      return { label: "请补充条件", cls: "bg-amber-50 text-amber-800 border-amber-200" };
-    case "insufficient_evidence":
-      return { label: "制度依据不足", cls: "bg-slate-100 text-slate-700 border-slate-300" };
+      return "需要补充生效日期";
     case "version_unavailable":
-      return { label: "新版暂不可用", cls: "bg-rose-50 text-rose-800 border-rose-200" };
+      return "相关版本暂不可用";
     case "conflict":
-      return { label: "条款存在分歧", cls: "bg-orange-50 text-orange-800 border-orange-200" };
+      return "不同文档存在差异，请核对原文";
     default:
-      return { label: "边界提示", cls: "bg-slate-100 text-slate-700 border-slate-200" };
+      return null;
   }
 }
 
-export function ChatWorkspace({ user, spaces }: ChatWorkspaceProps) {
-  const [selectedKbIds, setSelectedKbIds] = useState<string[]>([]);
-  const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+export function ChatWorkspace({
+  user,
+  health = null,
+  spaces,
+  initialKbIds = null,
+  activeSessionId: controlledSessionId = null,
+  resetNonce = 0,
+  returnLibrary = null,
+  onActiveSessionChange,
+  onReturnToLibrary,
+  onAddDocumentsToLibrary,
+  onOpenLibrariesHome,
+  onSessionsChanged,
+  onSpacesChanged,
+}: ChatWorkspaceProps) {
+  const isAdmin = user.system_role === "admin";
+  const isPreviewMode = !health?.llm_configured;
+
+  const [selectedKbIds, setSelectedKbIds] = useState<string[]>(() =>
+    initialKbIds && initialKbIds.length > 0
+      ? initialKbIds
+      : spaces.map((s) => s.kb_id),
+  );
+  const [sessionId, setSessionId] = useState<string | null>(controlledSessionId);
+  const [sessionTitle, setSessionTitle] = useState<string>("");
   const [messages, setMessages] = useState<SessionMessageView[]>([]);
+  const [kbPickerOpen, setKbPickerOpen] = useState(false);
+  const [showDateFilter, setShowDateFilter] = useState(false);
   const [applyDate, setApplyDate] = useState<string>("");
+  const [clarifyDateDraft, setClarifyDateDraft] = useState<string>("");
   const [queryInput, setQueryInput] = useState("");
+  const [documentIds, setDocumentIds] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState<{
+    kbId: string;
+    title: string;
+  } | null>(null);
   const [activeChunkId, setActiveChunkId] = useState<string | null>(null);
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
-  const [expandedTrace, setExpandedTrace] = useState<Record<string, boolean>>({});
+  const [expandedSources, setExpandedSources] = useState<Record<string, boolean>>({});
+  const [starterDocs, setStarterDocs] = useState<DocumentVersionSummary[]>([]);
+
+  const [saveModal, setSaveModal] = useState<{
+    sessionId: string;
+    messageId: string;
+    title: string;
+    content: string;
+    citations: CitationItem[];
+    targetSpace: SpaceSummary;
+  } | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const pickerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setSelectedKbIds(spaces.map((s) => s.kb_id));
+    const allowed = new Set(spaces.map((s) => s.kb_id));
+    setSelectedKbIds(prev => prev.filter(id => allowed.has(id)));
   }, [spaces]);
 
   useEffect(() => {
-    void refreshSessions();
-  }, [user.user_id]);
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, sending]);
-
-  async function refreshSessions() {
-    try {
-      const list = await api.listSessions();
-      setSessions(list);
-    } catch {
-      // 会话列表加载失败时不阻塞提问
-    }
-  }
-
-  async function openSession(sessionId: string) {
-    setErrorBanner(null);
-    setActiveChunkId(null);
-    try {
-      const detail = await api.getSession(sessionId);
-      setActiveSessionId(detail.session_id);
-      setMessages(detail.messages);
-      const lastDate = [...detail.messages]
-        .reverse()
-        .find((m) => m.apply_date && !m.redacted)?.apply_date;
-      if (lastDate) setApplyDate(lastDate);
-    } catch (err) {
-      setErrorBanner(err instanceof ApiError ? err.message : "加载历史会话失败");
-    }
-  }
-
-  function startNewChat() {
+    if (resetNonce === 0) return;
     abortRef.current?.abort();
-    setActiveSessionId(null);
+    setDocumentIds([]);
+    setSelectedKbIds(initialKbIds ?? spaces.map(s => s.kb_id));
+    setSessionId(null);
+    setSessionTitle("");
     setMessages([]);
     setActiveChunkId(null);
     setErrorBanner(null);
-  }
+    setSavedNotice(null);
+    setApplyDate("");
+    setShowDateFilter(false);
+  }, [resetNonce]);
 
-  async function handleDeleteSession(sessionId: string) {
-    try {
-      await api.deleteSession(sessionId);
-      if (activeSessionId === sessionId) {
-        startNewChat();
+  // 加载外部选中的历史会话
+  useEffect(() => {
+    if (!controlledSessionId) return;
+    if (controlledSessionId === sessionId && messages.length > 0) return;
+    let cancelled = false;
+    setErrorBanner(null);
+    setActiveChunkId(null);
+
+    async function loadSession() {
+      try {
+        const detail = await api.getSession(controlledSessionId!);
+        if (cancelled) return;
+        setSessionId(detail.session_id);
+        setSessionTitle(detail.title);
+        setMessages(detail.messages);
+        setSelectedKbIds(detail.kb_ids);
+        setDocumentIds(detail.document_ids ?? []);
+        if (!detail.kb_ids.length) setErrorBanner("原来的资料范围已不可用，请重新选择知识库。");
+        const lastDate = [...detail.messages]
+          .reverse()
+          .find((m) => m.apply_date && !m.redacted)?.apply_date;
+        if (lastDate) {
+          setApplyDate(lastDate);
+          setShowDateFilter(true);
+        } else {
+          setApplyDate("");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setErrorBanner(
+            err instanceof ApiError
+              ? err.message
+              : "加载会话失败，请稍后重试",
+          );
+        }
       }
-      await refreshSessions();
-    } catch (err) {
-      setErrorBanner(err instanceof ApiError ? err.message : "删除会话失败");
     }
-  }
+    void loadSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [controlledSessionId]);
+
+  // 按当前所选知识库加载真实文档标题，用于生成不硬编码的开场问题（仅在空对话时获取一次，绝不轮询）
+  const primaryKbId = selectedKbIds[0] ?? null;
+  const primarySpace = spaces.find((s) => s.kb_id === primaryKbId) ?? null;
+
+  useEffect(() => {
+    if (messages.length > 0 || !primarySpace || primarySpace.ready_versions === 0) {
+      setStarterDocs([]);
+      return;
+    }
+    let cancelled = false;
+    api
+      .listDocuments(primarySpace.kb_id, { status: "ready", sort: "updated_desc" })
+      .then((list) => {
+        if (!cancelled) setStarterDocs(list.slice(0, 3));
+      })
+      .catch(() => {
+        if (!cancelled) setStarterDocs([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [primarySpace?.kb_id, primarySpace?.ready_versions, messages.length]);
+
+  useEffect(() => {
+    if (messages.length > 0 && typeof bottomRef.current?.scrollIntoView === "function") {
+      bottomRef.current.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages.length, sending]);
+
+  useEffect(() => {
+    if (!kbPickerOpen) return;
+    function handleOutside(e: MouseEvent) {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
+        setKbPickerOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [kbPickerOpen]);
 
   function toggleKb(kbId: string) {
+    setDocumentIds([]);
+    setApplyDate("");
     setSelectedKbIds((prev) =>
       prev.includes(kbId) ? prev.filter((id) => id !== kbId) : [...prev, kbId],
     );
   }
 
+  function evaluateSaveEligibility(msg: SessionMessageView): {
+    allowed: boolean;
+    targetSpace: SpaceSummary | null;
+    reason: string;
+  } {
+    if (msg.redacted || msg.status !== "answered") {
+      return {
+        allowed: false,
+        targetSpace: null,
+        reason: "仅可保存已有依据的回答",
+      };
+    }
+    if (!sessionId || msg.message_id.startsWith("tmp-")) {
+      return {
+        allowed: false,
+        targetSpace: null,
+        reason: "等待回答完成后可保存为文档",
+      };
+    }
+    if (!msg.citations || msg.citations.length === 0) {
+      return {
+        allowed: false,
+        targetSpace: null,
+        reason: "缺少可核验的参考来源，暂不可保存为文档",
+      };
+    }
+    const sourceKbIds = Array.from(new Set(msg.citations.map((c) => c.kb_id)));
+    if (sourceKbIds.length !== 1) {
+      return {
+        allowed: false,
+        targetSpace: null,
+        reason: "该回答引用了多个知识库，暂仅支持保存回同一知识库",
+      };
+    }
+    const target = spaces.find((s) => s.kb_id === sourceKbIds[0]) ?? null;
+    if (!target) {
+      return {
+        allowed: false,
+        targetSpace: null,
+        reason: "来源知识库当前不可访问",
+      };
+    }
+    const canWrite = isAdmin || target.user_role === "manager";
+    if (!canWrite) {
+      return {
+        allowed: false,
+        targetSpace: null,
+        reason: `您在「${target.name}」为只读权限，需管理员权限才可保存为文档`,
+      };
+    }
+    return {
+      allowed: true,
+      targetSpace: target,
+      reason: `保存到「${target.name}」`,
+    };
+  }
+
   async function sendQuestion(customQuery?: string, customDate?: string | null) {
     const q = (customQuery ?? queryInput).trim();
-    if (!q || sending) return;
-    const effectiveDate = customDate !== undefined ? customDate : applyDate.trim() || null;
+    if (!q || sending || selectedKbIds.length === 0) return;
+    const effectiveDate =
+      customDate !== undefined ? customDate : applyDate.trim() || null;
 
     setErrorBanner(null);
+    setSavedNotice(null);
+    setKbPickerOpen(false);
     setSending(true);
     setQueryInput("");
 
@@ -217,12 +346,16 @@ export function ChatWorkspace({ user, spaces }: ChatWorkspaceProps) {
         {
           query: q,
           kb_ids: selectedKbIds,
+          document_ids: documentIds.length ? documentIds : undefined,
           apply_date: effectiveDate,
-          session_id: activeSessionId,
+          session_id: sessionId,
         },
         {
           onMeta: (meta) => {
-            if (meta.session_id) setActiveSessionId(meta.session_id);
+            if (meta.session_id) {
+              setSessionId(meta.session_id);
+              onActiveSessionChange?.(meta.session_id);
+            }
             setMessages((prev) =>
               prev.map((m) =>
                 m.message_id === tempAsstId
@@ -256,7 +389,10 @@ export function ChatWorkspace({ user, spaces }: ChatWorkspaceProps) {
         controller.signal,
       );
 
-      setActiveSessionId(done.session_id);
+      setSessionId(done.session_id);
+      if (!sessionTitle) setSessionTitle(q.slice(0, 28));
+      onActiveSessionChange?.(done.session_id);
+
       setMessages((prev) =>
         prev.map((m) =>
           m.message_id === tempAsstId
@@ -279,18 +415,20 @@ export function ChatWorkspace({ user, spaces }: ChatWorkspaceProps) {
         ),
       );
       setSending(false);
-      void refreshSessions();
+      await onSessionsChanged?.();
     } catch (err) {
-      // 中止或失败时不保留空白残缺助手气泡
+      setQueryInput(current => current || q);
       setMessages((prev) =>
-        prev.filter((m) => m.message_id !== tempAsstId && m.message_id !== tempUserId),
+        prev.filter(
+          (m) => m.message_id !== tempAsstId && m.message_id !== tempUserId,
+        ),
       );
       if (err instanceof DOMException && err.name === "AbortError") {
-        setErrorBanner("已主动停止当前回答（未写入残缺记录）");
+        setErrorBanner("已停止本次回答，可修改问题后重新发送。");
       } else if (err instanceof ApiError) {
         setErrorBanner(err.message);
       } else {
-        setErrorBanner("提问请求失败，请确认后端服务运行正常");
+        setErrorBanner("发送失败，请检查网络连接或服务状态后重试。");
       }
     } finally {
       abortRef.current = null;
@@ -303,217 +441,197 @@ export function ChatWorkspace({ user, spaces }: ChatWorkspaceProps) {
     void sendQuestion();
   }
 
-  function handleOpenCitation(cit: CitationItem) {
-    setActiveChunkId(cit.chunk_id);
-  }
+  const selectedSpaces = useMemo(() => spaces.filter(s => selectedKbIds.includes(s.kb_id)), [spaces, selectedKbIds]);
+  const totalReadyDocs = selectedSpaces.reduce(
+    (sum, s) => sum + s.ready_versions,
+    0,
+  );
+  const firstManageableEmptySpace = selectedSpaces.find(
+    (s) => s.ready_versions === 0 && (isAdmin || s.user_role === "manager"),
+  );
+
+  const starterPrompts = starterDocs.filter(doc => !documentIds.length || documentIds.includes(doc.doc_id)).map((doc, idx) => {
+    if (idx === 0) return `「${doc.title}」的主要内容是什么？`;
+    if (idx === 1) return `整理「${doc.title}」里的关键步骤或注意事项`;
+    return `查找「${doc.title}」中的核心参数或要求`;
+  });
+
+  const kbTriggerLabel =
+    selectedSpaces.length === 0
+      ? "选择知识库"
+      : selectedSpaces.length === 1
+        ? selectedSpaces[0].name
+        : `已选 ${selectedSpaces.length} 个知识库`;
 
   return (
-    <div className="flex-1 flex min-h-0 overflow-hidden bg-slate-50">
-      {/* 左侧边栏：新建对话、授权空间范围、历史会话 */}
-      <aside className="w-68 shrink-0 bg-white border-r border-slate-200 flex flex-col min-h-0">
-        <div className="p-3 border-b border-slate-200">
-          <button
-            type="button"
-            onClick={startNewChat}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium px-3 py-2 transition-colors cursor-pointer"
-          >
-            <MessageSquarePlus className="w-4 h-4" />
-            新建业务问答
-          </button>
-        </div>
-
-        <div className="p-3 border-b border-slate-200 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-slate-600 uppercase tracking-wide flex items-center gap-1">
-              <Database className="w-3.5 h-3.5 text-teal-700" />
-              有权访问的知识库 ({spaces.length})
-            </span>
-          </div>
-          {spaces.length === 0 ? (
-            <p className="text-xs text-slate-500">当前账号暂未分配任何知识库权限。</p>
-          ) : (
-            <div className="space-y-1.5">
-              {spaces.map((sp) => (
-                <label
-                  key={sp.kb_id}
-                  className="flex items-start gap-2 rounded-lg border border-slate-200 px-2.5 py-2 hover:bg-slate-50 cursor-pointer"
-                >
-                  <input
-                    type="checkbox"
-                    checked={selectedKbIds.includes(sp.kb_id)}
-                    onChange={() => toggleKb(sp.kb_id)}
-                    className="mt-0.5 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-medium text-slate-900 truncate">
-                        {sp.name}
-                      </span>
-                      <span
-                        className={`text-[10px] px-1.5 py-0.2 rounded border shrink-0 ${
-                          sp.visibility === "restricted"
-                            ? "bg-amber-50 text-amber-800 border-amber-200"
-                            : "bg-slate-100 text-slate-600 border-slate-200"
-                        }`}
-                      >
-                        {sp.visibility === "restricted" ? "受限" : "公共"}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-slate-500">
-                      {sp.ready_versions} 份就绪版本
-                    </div>
-                  </div>
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
-          <div className="text-[11px] font-semibold text-slate-600 mb-1.5">
-            我的会话记录（重开实时复查权限）
-          </div>
-          {sessions.length === 0 ? (
-            <p className="text-xs text-slate-400">暂无历史会话</p>
-          ) : (
-            sessions.map((s) => (
-              <div
-                key={s.session_id}
-                className={`group flex items-center justify-between gap-1 rounded-lg px-2.5 py-2 text-xs transition-colors ${
-                  activeSessionId === s.session_id
-                    ? "bg-teal-50 text-teal-900 border border-teal-200"
-                    : "hover:bg-slate-100 text-slate-700"
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => void openSession(s.session_id)}
-                  className="flex-1 text-left truncate cursor-pointer"
-                >
-                  {s.title}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleDeleteSession(s.session_id)}
-                  aria-label="删除会话"
-                  className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))
-          )}
-        </div>
-      </aside>
-
-      {/* 中间对话主区 */}
-      <main className="flex-1 flex flex-col min-w-0 min-h-0">
-        {/* 申请日条件栏 */}
-        <div className="bg-white border-b border-slate-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="inline-flex items-center gap-1 font-medium text-slate-700">
-              <Calendar className="w-3.5 h-3.5 text-teal-700" />
-              业务申请日：
-            </span>
-            <input
-              type="date"
-              aria-label="业务申请日"
-              value={applyDate}
-              onChange={(e) => setApplyDate(e.target.value)}
-              className="rounded-md border border-slate-300 px-2 py-1 text-xs text-slate-800 focus:border-teal-600 focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={() => setApplyDate("2026-06-30")}
-              className={`px-2 py-1 rounded text-[11px] border cursor-pointer ${
-                applyDate === "2026-06-30"
-                  ? "bg-teal-50 border-teal-300 text-teal-800 font-medium"
-                  : "border-slate-200 text-slate-600 hover:bg-slate-100"
-              }`}
-            >
-              2026-06-30（旧版）
-            </button>
-            <button
-              type="button"
-              onClick={() => setApplyDate("2026-07-01")}
-              className={`px-2 py-1 rounded text-[11px] border cursor-pointer ${
-                applyDate === "2026-07-01"
-                  ? "bg-teal-50 border-teal-300 text-teal-800 font-medium"
-                  : "border-slate-200 text-slate-600 hover:bg-slate-100"
-              }`}
-            >
-              2026-07-01（新版）
-            </button>
-            {applyDate && (
+    <div className="flex-1 flex min-h-0 overflow-hidden bg-white">
+      <main className="flex-1 flex flex-col min-w-0 min-h-0 bg-white">
+        {/* 极简顶部上下文栏 */}
+        <div className="h-12 shrink-0 border-b border-slate-200/80 px-4 sm:px-6 flex items-center justify-between gap-3 bg-white">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {returnLibrary && onReturnToLibrary && (
               <button
                 type="button"
-                onClick={() => setApplyDate("")}
-                className="px-2 py-1 rounded text-[11px] text-slate-500 hover:text-slate-800 cursor-pointer"
+                onClick={() => onReturnToLibrary(returnLibrary.kb_id)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 hover:border-teal-400 hover:text-teal-800 px-2.5 py-1 text-xs text-slate-600 cursor-pointer shrink-0"
               >
-                清除日期
+                <ArrowLeft className="w-3.5 h-3.5" />
+                返回「{returnLibrary.name}」
               </button>
             )}
+            <span className="text-[13px] font-medium text-slate-800 truncate">
+              {sessionTitle || "新对话"}
+            </span>
           </div>
-          <span className="text-[11px] text-slate-500">
-            所有结论附带原文行号，点击 [1] 可直接核对
-          </span>
+
+          <div
+            className="flex items-center gap-1.5 text-xs text-slate-500 shrink-0"
+            title={
+              isPreviewMode
+                ? "检索预览：当前仅展示检索到的原文摘录"
+                : "模型已接入，回答附带原文引用"
+            }
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                isPreviewMode ? "bg-amber-500" : "bg-teal-600"
+              }`}
+            />
+            <span className="font-medium text-slate-700">
+              {isPreviewMode ? "检索预览" : "模型回答"}
+            </span>
+            {isPreviewMode && (
+              <span className="hidden lg:inline text-slate-400">
+                · 当前仅展示检索到的原文摘录
+              </span>
+            )}
+          </div>
         </div>
 
-        {/* 消息流滚动区域 */}
-        <div className="flex-1 overflow-y-auto px-5 py-5 space-y-4">
-          {errorBanner && (
-            <div
-              role="alert"
-              className="max-w-3xl mx-auto rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 flex items-center gap-2"
-            >
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>{errorBanner}</span>
-            </div>
-          )}
+        {/* 对话主内容区（易读行宽） */}
+        <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6">
+          <div className="max-w-[740px] mx-auto space-y-6">
+            {errorBanner && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-[13px] text-rose-800 flex items-center gap-2"
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{errorBanner}</span>
+              </div>
+            )}
 
-          {messages.length === 0 ? (
-            <div className="max-w-3xl mx-auto pt-6 space-y-6">
-              <div className="space-y-1.5">
-                <h2 className="text-lg font-semibold text-slate-900">
-                  您好，{user.display_name}
-                </h2>
-                <p className="text-xs text-slate-600">
-                  选择一个下方示例一分钟体验版本切换、原文核对与权限边界，或直接输入您的业务问题。
-                </p>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {STARTER_PROMPTS.map((item) => (
+            {savedNotice && (
+              <div
+                role="status"
+                className="rounded-xl border border-teal-200 bg-[#f3faf8] px-4 py-3 text-[13px] text-teal-900 flex flex-wrap items-center justify-between gap-2"
+              >
+                <span>
+                  已将回答保存为文档「{savedNotice.title}」，现在可以直接搜索和更新。
+                </span>
+                {onReturnToLibrary && (
                   <button
-                    key={item.title}
                     type="button"
-                    onClick={() => {
-                      setApplyDate(item.applyDate);
-                      void sendQuestion(item.query, item.applyDate || null);
-                    }}
-                    className="text-left rounded-xl bg-white border border-slate-200 hover:border-teal-500 hover:shadow-xs p-4 transition-all cursor-pointer"
+                    onClick={() => onReturnToLibrary(savedNotice.kbId)}
+                    className="font-medium underline cursor-pointer"
                   >
-                    <div className="text-xs font-semibold text-teal-800 mb-1">
-                      {item.title}
-                    </div>
-                    <div className="text-sm text-slate-900 font-medium mb-1.5">
-                      {item.query}
-                    </div>
-                    <div className="text-[11px] text-slate-500">{item.hint}</div>
+                    打开所在知识库
                   </button>
-                ))}
+                )}
               </div>
-            </div>
-          ) : (
-            <div className="max-w-3xl mx-auto space-y-4">
-              {messages.map((msg) => {
+            )}
+
+            {messages.length === 0 ? (
+              <div className="pt-8 sm:pt-14 space-y-6">
+                <div className="space-y-2">
+                  <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">
+                    有什么想查的？
+                  </h1>
+                  <p className="text-[13px] text-slate-500 leading-relaxed">
+                    {isPreviewMode
+                      ? "检索预览：当前未接入对话模型，回答仅展示检索到的原文摘录。"
+                      : "选择下方的知识库开始提问，回答将附带可核对的原文出处。"}
+                  </p>
+                </div>
+
+                {spaces.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 p-6 space-y-3">
+                    <div className="text-sm font-medium text-slate-900">
+                      {isAdmin ? "还没有知识库" : "当前暂无可访问的知识库"}
+                    </div>
+                    <p className="text-xs text-slate-500">
+                      {isAdmin
+                        ? "先新建一个知识库并添加文档，就可以开始提问。"
+                        : "请联系管理员为您添加知识库访问权限。"}
+                    </p>
+                    {isAdmin && onOpenLibrariesHome && (
+                      <button
+                        type="button"
+                        onClick={onOpenLibrariesHome}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium px-3.5 py-2 cursor-pointer"
+                      >
+                        前往新建知识库
+                      </button>
+                    )}
+                  </div>
+                ) : selectedSpaces.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200/80 p-5 text-[13px] text-slate-600">
+                    请在下方输入框左下角选择至少一个知识库。
+                  </div>
+                ) : totalReadyDocs === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 p-6 space-y-3">
+                    <div className="text-sm font-medium text-slate-900">
+                      所选知识库里还没有可用文档
+                    </div>
+                    <p className="text-xs text-slate-500">
+                      添加文档并解析完成后，就可以在这里直接提问并核对原文。
+                    </p>
+                    {firstManageableEmptySpace && onAddDocumentsToLibrary && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAddDocumentsToLibrary(
+                            firstManageableEmptySpace.kb_id,
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium px-3.5 py-2 cursor-pointer"
+                      >
+                        <FileUp className="w-3.5 h-3.5" />
+                        添加文档
+                      </button>
+                    )}
+                  </div>
+                ) : starterPrompts.length > 0 ? (
+                  <div className="space-y-2">
+                    <div className="text-xs font-medium text-slate-400">
+                      基于当前知识库「{primarySpace?.name}」试试这样问
+                    </div>
+                    <div className="divide-y divide-slate-200/70 border-y border-slate-200/80">
+                      {starterPrompts.map((prompt) => (
+                        <button
+                          key={prompt}
+                          type="button"
+                          onClick={() => void sendQuestion(prompt)}
+                          className="w-full py-3 text-left text-[13px] text-slate-700 hover:text-teal-800 flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                        >
+                          <span className="truncate">{prompt}</span>
+                          <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              messages.map((msg, msgIdx) => {
                 if (msg.role === "user") {
                   return (
                     <div key={msg.message_id} className="flex justify-end">
-                      <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-slate-900 text-white px-4 py-3 text-sm space-y-1">
-                        <div>{msg.content}</div>
+                      <div className="max-w-[84%] rounded-2xl rounded-tr-sm bg-[#eef7f5] text-slate-900 px-4 py-2.5 text-[14px] leading-relaxed space-y-1">
+                        <div className="whitespace-pre-wrap">{msg.content}</div>
                         {msg.apply_date && (
-                          <div className="text-[11px] text-teal-300">
-                            申请日：{msg.apply_date}
+                          <div className="text-[11px] text-teal-800">
+                            生效日期：{msg.apply_date}
                           </div>
                         )}
                       </div>
@@ -521,68 +639,96 @@ export function ChatWorkspace({ user, spaces }: ChatWorkspaceProps) {
                   );
                 }
 
-                const badge = statusBadge(msg.status, msg.redacted);
-                const traceOpen = !!expandedTrace[msg.message_id];
+                const hint = statusHint(msg.status, msg.redacted);
+                const saveCheck = evaluateSaveEligibility(msg);
+                const priorUserQuery =
+                  msgIdx > 0 && messages[msgIdx - 1]?.role === "user"
+                    ? messages[msgIdx - 1].content
+                    : "问答整理笔记";
+                const sourcesOpen =
+                  expandedSources[msg.message_id] ?? msg.citations.length <= 2;
 
                 return (
                   <article
                     key={msg.message_id}
-                    className={`rounded-2xl border p-4 space-y-3 shadow-2xs ${
-                      msg.redacted
-                        ? "bg-slate-100/90 border-slate-300"
-                        : "bg-white border-slate-200"
-                    }`}
+                    className="space-y-3 pb-5 border-b border-slate-200/60 last:border-b-0"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${badge.cls}`}
-                        >
-                          {msg.redacted ? (
-                            <Lock className="w-3 h-3" />
-                          ) : msg.status === "answered" ? (
-                            <CheckCircle2 className="w-3 h-3" />
-                          ) : (
-                            <HelpCircle className="w-3 h-3" />
-                          )}
-                          {badge.label}
+                    {/* 顶部精简状态与保存操作 */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-2 text-slate-500">
+                        <span className="font-medium text-slate-700">
+                          {msg.redacted
+                            ? "已隐藏"
+                            : msg.response_mode === "llm_grounded"
+                              ? "维拉 · 模型回答"
+                              : "维拉 · 检索预览"}
                         </span>
+                        {hint && (
+                          <span className="text-amber-800">· {hint}</span>
+                        )}
+                        {!msg.redacted && msg.retrieval_trace?.followup_source && (
+                          <span className="text-teal-800">· 围绕《{msg.retrieval_trace.followup_source}》追问</span>
+                        )}
                         {msg.apply_date && !msg.redacted && (
-                          <span className="text-[11px] text-slate-500">
-                            适用申请日：{msg.apply_date}
+                          <span className="text-slate-400">
+                            · 生效日 {msg.apply_date}
                           </span>
                         )}
                       </div>
-                      {!msg.redacted && (
-                        <span className="text-[11px] text-slate-400">
-                          {msg.response_mode === "llm_grounded"
-                            ? "大模型生成（已引用校验）"
-                            : "检索预览 · 确定性条款核验"}
-                        </span>
+
+                      {!msg.redacted && msg.status === "answered" && (
+                        <button
+                          type="button"
+                          disabled={!saveCheck.allowed}
+                          title={saveCheck.reason}
+                          onClick={() => {
+                            if (
+                              saveCheck.allowed &&
+                              saveCheck.targetSpace &&
+                              sessionId
+                            ) {
+                              setSaveModal({
+                                sessionId,
+                                messageId: msg.message_id,
+                                title: priorUserQuery.replace(/[？?。!！]+$/, ""),
+                                content: msg.content,
+                                citations: msg.citations,
+                                targetSpace: saveCheck.targetSpace,
+                              });
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 hover:border-teal-400 hover:text-teal-800 disabled:opacity-45 disabled:cursor-not-allowed px-2.5 py-1 text-[11px] text-slate-600 cursor-pointer"
+                        >
+                          <BookmarkPlus className="w-3.5 h-3.5" />
+                          保存为文档
+                        </button>
                       )}
                     </div>
 
-                    {/* 规则核验摘要卡片 */}
+                    {!msg.redacted &&
+                      msg.status === "answered" &&
+                      !saveCheck.allowed && (
+                        <div className="text-[11px] text-slate-400">
+                          {saveCheck.reason}
+                        </div>
+                      )}
+
+                    {/* 结构化规则结论（仅当命中了明确规则时显示） */}
                     {!msg.redacted && msg.rule_evaluations.length > 0 && (
-                      <div className="grid grid-cols-1 gap-2">
+                      <div className="space-y-2">
                         {msg.rule_evaluations.map((ev) => (
                           <div
                             key={`${msg.message_id}-${ev.rule_id}`}
-                            className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 ${
-                              ev.triggered
-                                ? "bg-amber-50/70 border-amber-200"
-                                : "bg-emerald-50/70 border-emerald-200"
-                            }`}
+                            className="rounded-xl border border-slate-200/90 bg-[#f7fbfa] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
                           >
                             <div className="space-y-0.5">
-                              <div className="text-xs font-semibold text-slate-900">
+                              <div className="text-[13px] font-medium text-slate-900">
                                 {ev.outcome_text}
                               </div>
-                              <div className="text-[11px] text-slate-600">
-                                {ev.doc_title}（{ev.policy_code} {ev.version_label} ·{" "}
-                                {ev.clause_code}）：{ev.metric_name} {ev.input_value}{" "}
-                                {ev.unit} 对照阈值 {ev.operator} {ev.threshold_value}{" "}
-                                {ev.unit}
+                              <div className="text-xs text-slate-500">
+                                {ev.doc_title}（{ev.version_label} · {ev.clause_code}）：
+                                {ev.metric_name} {ev.input_value} {ev.unit}（标准{" "}
+                                {ev.operator} {ev.threshold_value} {ev.unit}）
                               </div>
                             </div>
                             {ev.citation_index && (
@@ -590,13 +736,14 @@ export function ChatWorkspace({ user, spaces }: ChatWorkspaceProps) {
                                 type="button"
                                 onClick={() => {
                                   const target = msg.citations.find(
-                                    (c) => c.citation_index === ev.citation_index,
+                                    (c) =>
+                                      c.citation_index === ev.citation_index,
                                   );
-                                  if (target) handleOpenCitation(target);
+                                  if (target) setActiveChunkId(target.chunk_id);
                                 }}
-                                className="text-xs font-medium text-teal-800 bg-white border border-teal-300 hover:bg-teal-50 rounded-lg px-2.5 py-1 cursor-pointer"
+                                className="text-xs font-medium text-teal-800 hover:underline cursor-pointer"
                               >
-                                查看条款 [{ev.citation_index}]
+                                查看原文 [{ev.citation_index}]
                               </button>
                             )}
                           </div>
@@ -604,47 +751,68 @@ export function ChatWorkspace({ user, spaces }: ChatWorkspaceProps) {
                       </div>
                     )}
 
-                    {/* 正文与可点击引用 */}
+                    {/* 回答正文 */}
                     {msg.redacted ? (
-                      <p className="text-sm text-slate-600 flex items-center gap-2">
-                        <Lock className="w-4 h-4 text-slate-500 shrink-0" />
+                      <p className="text-sm text-slate-500 flex items-center gap-2">
+                        <Lock className="w-4 h-4 text-slate-400 shrink-0" />
                         {msg.content}
                       </p>
                     ) : (
                       <AnswerRenderer
-                        text={msg.content || "正在检索授权条款..."}
+                        text={msg.content || "正在检索相关资料…"}
                         citations={msg.citations}
-                        onOpenCitation={handleOpenCitation}
+                        onOpenCitation={(cit) => setActiveChunkId(cit.chunk_id)}
                       />
                     )}
 
-                    {/* 缺日期追问快捷回复 */}
+                    {/* 无足够依据时的标准恢复引导 */}
+                    {!msg.redacted &&
+                      msg.status === "insufficient_evidence" &&
+                      !msg.content.includes("请换个关键词") && (
+                        <p className="text-xs text-slate-500">
+                          未找到相关资料，请换个关键词或选择其他知识库。
+                        </p>
+                      )}
+
+                    {/* 多版本需要补充日期时，按需出现通用日期选择器 */}
+                    {!msg.redacted && msg.status === "needs_document" && (
+                      <button type="button" className="text-sm text-teal-800 hover:underline"
+                        disabled={sending || !!queryInput.trim()}
+                        onClick={() => { setQueryInput(priorUserQuery); inputRef.current?.focus(); }}>
+                        编辑刚才的问题
+                      </button>
+                    )}
                     {!msg.redacted && msg.status === "needs_clarification" && (
                       <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <span className="text-xs text-slate-500">快捷补充申请日：</span>
-                        {["2026-06-30", "2026-07-01"].map((d) => (
-                          <button
-                            key={d}
-                            type="button"
-                            disabled={sending}
-                            onClick={() => {
-                              setApplyDate(d);
-                              void sendQuestion(`申请日是 ${d}`, d);
-                            }}
-                            className="rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-medium px-2.5 py-1 cursor-pointer"
-                          >
-                            按 {d} 核定
-                          </button>
-                        ))}
+                        <input
+                          type="date"
+                          aria-label="补充生效日期"
+                          value={clarifyDateDraft}
+                          onChange={(e) => setClarifyDateDraft(e.target.value)}
+                          className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                        />
+                        <button
+                          type="button"
+                          disabled={!clarifyDateDraft || sending}
+                          onClick={() => {
+                            const chosen = clarifyDateDraft;
+                            setApplyDate(chosen);
+                            setShowDateFilter(true);
+                            void sendQuestion(`适用日期是 ${chosen}`, chosen);
+                          }}
+                          className="rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-medium px-3 py-1 cursor-pointer"
+                        >
+                          使用此日期
+                        </button>
                       </div>
                     )}
 
-                    {/* 附出处材料清单 */}
+                    {/* 清单 */}
                     {!msg.redacted && msg.checklist.length > 0 && (
-                      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                      <div className="rounded-xl border border-slate-200/80 bg-[#fafcfc] p-3.5 space-y-2">
+                        <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
                           <ClipboardList className="w-4 h-4 text-teal-700" />
-                          附出处办理材料清单（{msg.checklist.length} 项）
+                          核对清单（{msg.checklist.length} 项）
                         </div>
                         <div className="space-y-1.5">
                           {msg.checklist.map((item, idx) => {
@@ -669,7 +837,9 @@ export function ChatWorkspace({ user, spaces }: ChatWorkspaceProps) {
                                   />
                                   <span
                                     className={
-                                      done ? "line-through text-slate-400" : "text-slate-700"
+                                      done
+                                        ? "line-through text-slate-400"
+                                        : "text-slate-700"
                                     }
                                   >
                                     {item.text.replace(/`([^`]+)`/g, "$1")}
@@ -678,9 +848,9 @@ export function ChatWorkspace({ user, spaces }: ChatWorkspaceProps) {
                                 <button
                                   type="button"
                                   onClick={() => setActiveChunkId(item.chunk_id)}
-                                  className="shrink-0 px-1.5 py-0.5 rounded bg-white border border-teal-200 text-teal-800 text-[11px] hover:bg-teal-50 cursor-pointer"
+                                  className="shrink-0 text-teal-700 hover:underline text-[11px] cursor-pointer"
                                 >
-                                  [{item.citation_index}] {item.clause_code}
+                                  查看原文 [{item.citation_index}]
                                 </button>
                               </div>
                             );
@@ -689,114 +859,96 @@ export function ChatWorkspace({ user, spaces }: ChatWorkspaceProps) {
                       </div>
                     )}
 
-                    {/* 引用来源条 */}
+                    {/* 可展开的参考来源 */}
                     {!msg.redacted && msg.citations.length > 0 && (
-                      <div className="pt-2 border-t border-slate-100 space-y-1.5">
-                        <div className="text-[11px] font-medium text-slate-500">
-                          点击引用卡片打开原文段落核对：
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {msg.citations.map((cit) => (
-                            <button
-                              key={`${msg.message_id}-${cit.chunk_id}`}
-                              type="button"
-                              onClick={() => handleOpenCitation(cit)}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 hover:border-teal-400 bg-slate-50 hover:bg-teal-50/50 px-2.5 py-1.5 text-left transition-colors cursor-pointer"
-                            >
-                              <span className="text-[11px] font-bold text-teal-800">
-                                [{cit.citation_index}]
-                              </span>
-                              <span className="text-xs text-slate-800 font-medium">
-                                {cit.doc_title}
-                              </span>
-                              <span className="text-[11px] text-slate-500">
-                                {cit.version_label} · {cit.clause_code}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* 按需展开的检索明细（默认收起） */}
-                    {!msg.redacted && msg.retrieval_trace && (
-                      <div className="pt-1">
+                      <div className="pt-2">
                         <button
                           type="button"
                           onClick={() =>
-                            setExpandedTrace((prev) => ({
+                            setExpandedSources((prev) => ({
                               ...prev,
-                              [msg.message_id]: !prev[msg.message_id],
+                              [msg.message_id]: !sourcesOpen,
                             }))
                           }
-                          className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-800 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-teal-800 cursor-pointer"
                         >
-                          {traceOpen ? (
+                          {sourcesOpen ? (
                             <ChevronDown className="w-3.5 h-3.5" />
                           ) : (
                             <ChevronRight className="w-3.5 h-3.5" />
                           )}
-                          展开检索明细（{msg.retrieval_trace.retrieval_mode} ·{" "}
-                          {msg.retrieval_trace.total_ms} ms · 白名单{" "}
-                          {msg.retrieval_trace.scoped_chunk_count} 段）
+                          参考来源（{msg.citations.length}）
                         </button>
-                        {traceOpen && (
-                          <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-600 space-y-1.5">
-                            <div>
-                              向量后端：{msg.retrieval_trace.embedding_backend}（
-                              {msg.retrieval_trace.is_neural_embedding
-                                ? "神经向量模型"
-                                : "轻量词法 n-gram 向量，未启用神经向量模型"}
-                              ） · BM25 {msg.retrieval_trace.bm25_ms} ms · 向量{" "}
-                              {msg.retrieval_trace.dense_ms} ms
-                            </div>
-                            <div className="overflow-x-auto">
-                              <table className="w-full text-left border-collapse">
-                                <thead>
-                                  <tr className="border-b border-slate-200 text-slate-500">
-                                    <th className="py-1 pr-2">文档/条款</th>
-                                    <th className="py-1 pr-2">BM25</th>
-                                    <th className="py-1 pr-2">向量</th>
-                                    <th className="py-1">RRF</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {msg.retrieval_trace.candidates.slice(0, 5).map((c) => (
-                                    <tr key={c.chunk_id} className="border-b border-slate-100">
-                                      <td className="py-1 pr-2">
-                                        {c.policy_code} {c.version_label} · {c.clause_code}
-                                      </td>
-                                      <td className="py-1 pr-2">
-                                        {c.bm25_rank ? `#${c.bm25_rank} (${c.bm25_score})` : "-"}
-                                      </td>
-                                      <td className="py-1 pr-2">
-                                        {c.dense_rank ? `#${c.dense_rank} (${c.dense_score})` : "-"}
-                                      </td>
-                                      <td className="py-1">{c.rrf_score}</td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
+
+                        {sourcesOpen && (
+                          <div className="mt-2 border-t border-slate-200/70 divide-y divide-slate-200/60">
+                            {msg.citations.map((cit) => (
+                              <div
+                                key={`${msg.message_id}-${cit.chunk_id}`}
+                                className="py-2.5 flex items-start justify-between gap-3"
+                              >
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                    <span className="font-semibold text-teal-800">
+                                      [{cit.citation_index}]
+                                    </span>
+                                    <span className="font-medium text-slate-800">
+                                      {cit.doc_title}
+                                    </span>
+                                    <span className="text-slate-400">
+                                      {cit.version_label} · {cit.clause_code}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-slate-500 line-clamp-2">
+                                    {cit.excerpt}
+                                  </p>
+                                </div>
+                                <div className="flex shrink-0 flex-col items-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveChunkId(cit.chunk_id)}
+                                  className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 hover:border-teal-400 hover:text-teal-800 px-2.5 py-1 text-xs text-slate-700 cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  查看原文
+                                </button>
+                                <button type="button" disabled={sending}
+                                  className="text-xs text-teal-800 hover:underline disabled:opacity-50"
+                                  onClick={() => {
+                                    setSelectedKbIds([cit.kb_id]);
+                                    setDocumentIds([cit.doc_id]);
+                                    setApplyDate(msg.apply_date || "");
+                                    inputRef.current?.focus();
+                                  }}>
+                                  只问这份文档
+                                </button>
+                                </div>
+                              </div>
+                            ))}
                           </div>
                         )}
                       </div>
                     )}
                   </article>
                 );
-              })}
-              <div ref={bottomRef} />
-            </div>
-          )}
+              })
+            )}
+            <div ref={bottomRef} />
+          </div>
         </div>
 
-        {/* 底部提问输入框 */}
-        <form
-          onSubmit={handleFormSubmit}
-          className="bg-white border-t border-slate-200 p-4"
-        >
-          <div className="max-w-3xl mx-auto flex items-end gap-2">
+        {/* 底部输入区：就近选择知识库 */}
+        <div className="shrink-0 bg-white px-4 sm:px-8 pb-4 pt-2 border-t border-slate-100">
+          <form
+            onSubmit={handleFormSubmit}
+            className="max-w-[740px] mx-auto rounded-2xl border border-slate-300/90 focus-within:border-teal-600 focus-within:ring-2 focus-within:ring-teal-600/15 bg-white transition-all"
+          >
+            <div className="px-3 pt-2">
+              <DocumentScope spaces={selectedSpaces} selected={documentIds} disabled={sending}
+                onChange={ids => { setDocumentIds(ids); setApplyDate(""); }} />
+            </div>
             <textarea
+              ref={inputRef}
               rows={2}
               value={queryInput}
               onChange={(e) => setQueryInput(e.target.value)}
@@ -806,37 +958,171 @@ export function ChatWorkspace({ user, spaces }: ChatWorkspaceProps) {
                   void sendQuestion();
                 }
               }}
-              placeholder="输入业务制度问题，例如：我提交一笔 6000 元差旅报销需要总监审批吗？（Enter 发送，Shift+Enter 换行）"
-              className="flex-1 resize-none rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+              placeholder="输入问题，Enter 发送，Shift + Enter 换行…"
+              className="w-full resize-none bg-transparent px-4 pt-3 pb-2 text-[14px] text-slate-900 placeholder:text-slate-400 focus:outline-none"
             />
-            {sending ? (
-              <button
-                type="button"
-                onClick={() => abortRef.current?.abort()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium px-4 py-3 cursor-pointer"
-              >
-                <Square className="w-3.5 h-3.5" />
-                停止
-              </button>
-            ) : (
-              <button
-                type="submit"
-                disabled={!queryInput.trim() || selectedKbIds.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-medium px-4 py-3 transition-colors cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" />
-                发送
-              </button>
-            )}
-          </div>
-        </form>
+
+            <div className="px-3 pb-2.5 pt-1 flex flex-wrap items-center justify-between gap-2">
+              {/* 左侧：就近选择知识库 + 可选生效日期 */}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative" ref={pickerRef}>
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() => setKbPickerOpen((v) => !v)}
+                    aria-expanded={kbPickerOpen}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors cursor-pointer ${
+                      selectedSpaces.length > 0
+                        ? "border-teal-200 bg-[#f3faf8] text-teal-900 font-medium"
+                        : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    <BookOpen className="w-3.5 h-3.5 text-teal-700" />
+                    <span className="max-w-[180px] truncate">{kbTriggerLabel}</span>
+                    <ChevronDown className="w-3 h-3 text-slate-400" />
+                  </button>
+
+                  {kbPickerOpen && (
+                    <div className="absolute left-0 bottom-full mb-2 w-72 max-w-[80vw] rounded-xl border border-slate-200 bg-white shadow-lg p-2.5 z-30 space-y-2">
+                      <div className="flex items-center justify-between px-1">
+                        <span className="text-xs font-medium text-slate-700">
+                          选择查询的知识库
+                        </span>
+                        {spaces.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDocumentIds([]);
+                              setApplyDate("");
+                              setSelectedKbIds(
+                                selectedKbIds.length === spaces.length
+                                  ? [spaces[0].kb_id]
+                                  : spaces.map((s) => s.kb_id),
+                              );
+                            }}
+                            className="text-[11px] text-teal-700 hover:underline cursor-pointer"
+                          >
+                            {selectedKbIds.length === spaces.length
+                              ? "只选第一个"
+                              : "全选"}
+                          </button>
+                        )}
+                      </div>
+                      {spaces.length === 0 ? (
+                        <p className="px-1 py-2 text-xs text-slate-400">
+                          暂无可访问知识库
+                        </p>
+                      ) : (
+                        <div className="max-h-52 overflow-y-auto space-y-1">
+                          {spaces.map((sp) => (
+                            <label
+                              key={sp.kb_id}
+                              className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-50 cursor-pointer text-xs"
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={selectedKbIds.includes(sp.kb_id)}
+                                  onChange={() => toggleKb(sp.kb_id)}
+                                  className="rounded border-slate-300 text-teal-700"
+                                />
+                                <span className="truncate text-slate-800">
+                                  {sp.name}
+                                </span>
+                              </span>
+                              <span className="text-[11px] text-slate-400 shrink-0">
+                                {sp.ready_versions} 份
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* 可选生效日期筛选（日常默认折叠） */}
+                {showDateFilter ? (
+                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2 py-0.5 text-xs">
+                    <Calendar className="w-3.5 h-3.5 text-teal-700" />
+                    <input
+                      aria-label="生效日期筛选"
+                      type="date"
+                      value={applyDate}
+                      onChange={(e) => setApplyDate(e.target.value)}
+                      className="text-xs text-slate-700 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setApplyDate("");
+                        setShowDateFilter(false);
+                      }}
+                      className="text-[11px] text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      清除
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowDateFilter(true)}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
+                  >
+                    <Calendar className="w-3.5 h-3.5" />
+                    按日期筛选
+                  </button>
+                )}
+              </div>
+
+              {/* 右侧：发送 / 停止 */}
+              {sending ? (
+                <button
+                  type="button"
+                  onClick={() => abortRef.current?.abort()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium px-3.5 py-2 cursor-pointer"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                  停止
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!queryInput.trim() || selectedKbIds.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-45 text-white text-xs font-medium px-3.5 py-2 transition-colors cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  发送
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
       </main>
 
-      {/* 右侧原文条款核对抽屉 */}
+      {/* 侧面原文核对面板（桌面并排 / 窄屏全屏返回保留位置） */}
       <ProvenanceDrawer
         chunkId={activeChunkId}
+        backLabel="返回原问题"
         onClose={() => setActiveChunkId(null)}
       />
+
+      {saveModal && (
+        <SaveAnswerModal
+          sessionId={saveModal.sessionId}
+          messageId={saveModal.messageId}
+          defaultTitle={saveModal.title}
+          defaultContent={saveModal.content}
+          citations={saveModal.citations}
+          targetSpace={saveModal.targetSpace}
+          onClose={() => setSaveModal(null)}
+          onSaved={(created: DocumentVersionSummary) => {
+            setSaveModal(null);
+            setSavedNotice({ kbId: created.kb_id, title: created.title });
+            void onSpacesChanged?.();
+          }}
+        />
+      )}
     </div>
   );
 }
