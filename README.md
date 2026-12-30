@@ -10,7 +10,7 @@
 
 **WikiVela（维拉）** 是面向团队的知识库与智能问答平台。将本地文件、飞书、Confluence 和 GitLab 中的资料汇集到知识库，成员可以跨库查找，也可以选定几份文档深入提问。值得留存的回答可以编辑成新文档，供团队继续使用。
 
-![维拉工作台，最近更新与全部知识库](./docs/workspace-images/desktop.png)
+![维拉工作台，最近更新与全部知识库](./docs/workspace-images/ink-desktop.png)
 
 **查找文档**　忘了文件名，也可以用正文里的一句话搜索。按 <kbd>Ctrl</kbd> + <kbd>K</kbd>（Mac 使用 <kbd>⌘</kbd> + <kbd>K</kbd>），输入关键词，用方向键选择结果，按回车打开命中段落。
 
@@ -21,11 +21,11 @@
 <details>
 <summary>查看跨库搜索、对话与移动端界面</summary>
 
-![跨库查找与关键词高亮](./docs/workspace-images/search.png)
+![跨库查找与关键词高亮](./docs/workspace-images/ink-search.png)
 
 ![回答与来源并排阅读](./docs/workspace-images/ink-preview.png)
 
-<img src="./docs/workspace-images/mobile.png" width="42%" alt="移动端工作台">　<img src="./docs/workspace-images/answer390.png" width="42%" alt="移动端回答与引用">
+<img src="./docs/workspace-images/ink-mobile.png" width="42%" alt="移动端工作台">　<img src="./docs/workspace-images/answer390.png" width="42%" alt="移动端回答与引用">
 
 界面截图使用合成资料。问答截图中的模型输出来自本地测试服务，用于展示排版和交互。
 
