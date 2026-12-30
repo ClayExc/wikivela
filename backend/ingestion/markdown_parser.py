@@ -1,0 +1,327 @@
+"""结构化 Markdown 解析与可定位条款分块器。
+
+参考旧项目 ``StructureAwareSplitter`` 的“保留 Markdown 表格完整行”思路，
+独立重写为面向企业制度文档的层级条款解析器：保留 YAML Frontmatter 元数据、
+完整标题路径、条款号与精确原文行号（1-based），便于原文核对与审计溯源。
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+class MarkdownParseError(ValueError):
+    """文档结构、编码或元数据解析失败时抛出，由文档服务记录到失败任务中。"""
+
+
+@dataclass(frozen=True)
+class ParsedMetadata:
+    policy_code: str
+    title: str
+    version_label: str
+    effective_from: str | None
+    effective_to: str | None
+    date_basis: str
+    category: str
+
+
+@dataclass(frozen=True)
+class ParsedChunk:
+    chunk_id: str
+    chunk_index: int
+    clause_code: str
+    section_path: str
+    heading: str
+    content: str
+    parent_content: str
+    line_start: int
+    line_end: int
+
+
+@dataclass(frozen=True)
+class ParsedDocument:
+    metadata: ParsedMetadata
+    chunks: list[ParsedChunk]
+    raw_lines: list[str] = field(default_factory=list)
+
+
+_HEADING_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
+_CLAUSE_CODE_RE = re.compile(
+    r"^(第[一二三四五六七八九十百零\d]+[条款节章]|[A-Za-z]?\d+(?:\.\d+)+)"
+)
+
+
+def parse_iso_date(value: Any, *, field_name: str) -> str | None:
+    """严格校验 YYYY-MM-DD 真实日历日期，防止静默接受非法日期。"""
+
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    text = str(value).strip()
+    if not text or text.lower() in {"null", "none", "~"}:
+        return None
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        raise MarkdownParseError(
+            f"字段 {field_name} 日期格式无效: '{text}'，要求 YYYY-MM-DD"
+        )
+    try:
+        parsed = date.fromisoformat(text)
+    except ValueError as exc:
+        raise MarkdownParseError(
+            f"字段 {field_name} 不是合法日历日期: '{text}'"
+        ) from exc
+    return parsed.isoformat()
+
+
+def _extract_frontmatter(raw_text: str) -> tuple[dict[str, Any], list[str], int]:
+    """解析顶部 YAML Frontmatter，返回元数据、正文行及正文起始 1-based 行号。"""
+
+    normalized = raw_text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.split("\n")
+    if not lines or lines[0].strip() != "---":
+        return {}, lines, 1
+
+    closing_idx: int | None = None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            closing_idx = idx
+            break
+    if closing_idx is None:
+        raise MarkdownParseError("YAML Frontmatter 未闭合（缺少结束分隔符 ---）")
+
+    yaml_text = "\n".join(lines[1:closing_idx])
+    try:
+        # 使用 BaseLoader 保留原始字符串，避免 PyYAML 在遇到非法日期（如 2026-13-45）时
+        # 提前抛 ValueError，从而由 parse_iso_date 统一给出明确字段级错误。
+        loaded = yaml.load(yaml_text, Loader=yaml.BaseLoader)
+    except yaml.YAMLError as exc:
+        raise MarkdownParseError(f"YAML Frontmatter 语法错误: {exc}") from exc
+
+    if loaded is None:
+        loaded = {}
+    if not isinstance(loaded, dict):
+        raise MarkdownParseError("YAML Frontmatter 顶层必须为键值对映射")
+
+    body_lines = lines[closing_idx + 1 :]
+    body_start_line = closing_idx + 2  # 1-based line number in original file
+    return loaded, body_lines, body_start_line
+
+
+def _extract_clause_code(heading: str, fallback_index: int) -> str:
+    match = _CLAUSE_CODE_RE.match(heading.strip())
+    if match:
+        return match.group(1)
+    return f"§{fallback_index}"
+
+
+def _split_section_text(
+    text: str,
+    *,
+    max_chars: int = 650,
+) -> list[str]:
+    """切分超长章节并保持 Markdown 表格表头与完整行不截断。"""
+
+    stripped = text.strip()
+    if len(stripped) <= max_chars:
+        return [stripped]
+
+    paragraphs = re.split(r"\n{2,}", stripped)
+    chunks: list[str] = []
+    buffer = ""
+
+    def flush() -> None:
+        nonlocal buffer
+        if buffer.strip():
+            chunks.append(buffer.strip())
+            buffer = ""
+
+    for para in paragraphs:
+        para_lines = [ln for ln in para.splitlines() if ln.strip()]
+        is_table = (
+            len(para_lines) >= 3
+            and para_lines[0].lstrip().startswith("|")
+            and re.match(r"^\s*\|[\s:\-|]+\|\s*$", para_lines[1]) is not None
+        )
+        if is_table and len(para) > max_chars:
+            flush()
+            header = para_lines[:2]
+            current = list(header)
+            for row in para_lines[2:]:
+                candidate = "\n".join([*current, row])
+                if len(candidate) > max_chars and len(current) > len(header):
+                    chunks.append("\n".join(current))
+                    current = [*header, row]
+                else:
+                    current.append(row)
+            if len(current) > len(header):
+                chunks.append("\n".join(current))
+            continue
+
+        candidate = f"{buffer}\n\n{para}" if buffer else para
+        if len(candidate) > max_chars and buffer:
+            flush()
+            buffer = para
+        else:
+            buffer = candidate
+
+    flush()
+    return chunks or [stripped]
+
+
+def parse_markdown_document(
+    raw_bytes: bytes,
+    *,
+    filename: str,
+    overrides: dict[str, Any] | None = None,
+) -> ParsedDocument:
+    """将 Markdown 字节流解析为元数据与可定位条款分块列表。"""
+
+    overrides = overrides or {}
+    if not raw_bytes or not raw_bytes.strip():
+        raise MarkdownParseError("文档内容为空，无法解析")
+    try:
+        raw_text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise MarkdownParseError("文档编码不是合法 UTF-8 文本") from exc
+
+    fm, body_lines, body_start_line = _extract_frontmatter(raw_text)
+    full_lines = raw_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+    def pick(key: str, default: Any = None) -> Any:
+        override_val = overrides.get(key)
+        if override_val is not None and str(override_val).strip() != "":
+            return override_val
+        return fm.get(key, default)
+
+    # 校验生效日期与区间合法性（override 优先，便于管理端修复失败版本后重试）
+    effective_from = parse_iso_date(
+        pick("effective_from"), field_name="effective_from"
+    )
+    effective_to = parse_iso_date(
+        pick("effective_to"), field_name="effective_to"
+    )
+    if effective_from and effective_to and effective_to < effective_from:
+        raise MarkdownParseError(
+            f"生效区间无效：失效日期 {effective_to} 早于生效日期 {effective_from}"
+        )
+
+    # 提取文档标题、文号与版本
+    first_h1: str | None = None
+    for ln in body_lines:
+        m = _HEADING_RE.match(ln)
+        if m and len(m.group(1)) == 1:
+            first_h1 = m.group(2).strip()
+            break
+
+    stem = Path(filename).stem
+    title = str(pick("title") or first_h1 or stem).strip()
+    policy_code = str(pick("policy_code") or stem.upper()).strip()
+    version_label = str(pick("version_label") or "v1.0").strip()
+    date_basis = str(pick("date_basis") or "申请日").strip()
+    category = str(pick("category") or "通用制度").strip()
+
+    if not policy_code:
+        raise MarkdownParseError("缺少制度文号 policy_code")
+    if not version_label:
+        raise MarkdownParseError("缺少版本标识 version_label")
+
+    metadata = ParsedMetadata(
+        policy_code=policy_code,
+        title=title,
+        version_label=version_label,
+        effective_from=effective_from,
+        effective_to=effective_to,
+        date_basis=date_basis,
+        category=category,
+    )
+
+    # 按标题层级切分为带准确行号的结构化章节
+    sections: list[dict[str, Any]] = []
+    heading_stack: list[tuple[int, str]] = []
+    current_heading = title
+    current_path = title
+    current_lines: list[tuple[int, str]] = []
+
+    def commit_section() -> None:
+        nonlocal current_lines
+        non_empty = [
+            (ln_no, txt) for ln_no, txt in current_lines if txt.strip()
+        ]
+        if not non_empty:
+            current_lines = []
+            return
+        # 仅包含单行标题本身而无正文时不单独成块
+        if len(non_empty) == 1 and _HEADING_RE.match(non_empty[0][1]):
+            current_lines = []
+            return
+        content = "\n".join(txt for _, txt in current_lines).strip()
+        sections.append(
+            {
+                "heading": current_heading,
+                "section_path": current_path,
+                "content": content,
+                "line_start": non_empty[0][0],
+                "line_end": non_empty[-1][0],
+            }
+        )
+        current_lines = []
+
+    for offset, line in enumerate(body_lines):
+        line_no = body_start_line + offset
+        match = _HEADING_RE.match(line)
+        if match:
+            commit_section()
+            level = len(match.group(1))
+            heading_text = match.group(2).strip()
+            while heading_stack and heading_stack[-1][0] >= level:
+                heading_stack.pop()
+            heading_stack.append((level, heading_text))
+            current_heading = heading_text
+            # 路径去掉顶层文档大标题（若与 title 重复），保持清晰简洁
+            path_parts = [h for lvl, h in heading_stack if lvl >= 2]
+            current_path = " > ".join(path_parts) if path_parts else heading_text
+            current_lines = [(line_no, line)]
+        else:
+            current_lines.append((line_no, line))
+    commit_section()
+
+    if not sections:
+        raise MarkdownParseError("文档正文未解析出有效条款或段落内容")
+
+    chunks: list[ParsedChunk] = []
+    chunk_index = 0
+    for sec_idx, sec in enumerate(sections, start=1):
+        clause_code = _extract_clause_code(sec["heading"], sec_idx)
+        parent_content = sec["content"]
+        sub_parts = _split_section_text(parent_content)
+        for part in sub_parts:
+            chunks.append(
+                ParsedChunk(
+                    chunk_id=f"chk_{uuid.uuid4().hex[:14]}",
+                    chunk_index=chunk_index,
+                    clause_code=clause_code,
+                    section_path=sec["section_path"],
+                    heading=sec["heading"],
+                    content=part,
+                    parent_content=parent_content,
+                    line_start=sec["line_start"],
+                    line_end=sec["line_end"],
+                )
+            )
+            chunk_index += 1
+
+    return ParsedDocument(
+        metadata=metadata,
+        chunks=chunks,
+        raw_lines=full_lines,
+    )

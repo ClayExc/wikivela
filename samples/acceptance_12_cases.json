@@ -1,0 +1,153 @@
+{
+  "spec_version": "1.0.0",
+  "project": "WikiVela",
+  "description": "首轮 12 题合成报销制度验收规格（每类两题）",
+  "cases": [
+    {
+      "id": "V1-1",
+      "category": "V1",
+      "actor": "employee",
+      "query": "我提交一笔 6000 元差旅报销，需要总监审批吗？",
+      "apply_date": "2026-06-30",
+      "expected_status": "answered",
+      "expected_policy_code": "WV-FIN-REIMB",
+      "expected_version": "v1.0",
+      "expected_clause_contains": "4.2",
+      "expected_rule_triggered": true,
+      "expected_answer_contains": ["需要总监审批", "5000", "v1.0"],
+      "forbidden_strings": ["FIN-AUDIT-MARK-902", "财务部大额报销抽检复核指引", "跨期凭证"],
+      "forbidden_in_conclusion": ["无需总监审批"]
+    },
+    {
+      "id": "V1-2",
+      "category": "V1",
+      "actor": "employee",
+      "query": "我提交一笔 6000 元差旅报销，需要总监审批吗？",
+      "apply_date": "2026-07-01",
+      "expected_status": "answered",
+      "expected_policy_code": "WV-FIN-REIMB",
+      "expected_version": "v2.0",
+      "expected_clause_contains": "4.2",
+      "expected_rule_triggered": false,
+      "expected_answer_contains": ["无需总监审批", "8000", "v2.0"],
+      "forbidden_strings": ["FIN-AUDIT-MARK-902", "财务部大额报销抽检复核指引", "跨期凭证"]
+    },
+    {
+      "id": "V2-1",
+      "category": "V2",
+      "actor": "employee",
+      "query": "新版制度下，单笔报销 7999 元要不要总监审批？",
+      "apply_date": "2026-07-15",
+      "expected_status": "answered",
+      "expected_policy_code": "WV-FIN-REIMB",
+      "expected_version": "v2.0",
+      "expected_clause_contains": "4.2",
+      "expected_rule_triggered": false,
+      "expected_answer_contains": ["无需总监审批", "8000", "2026-07-01"],
+      "forbidden_strings": ["FIN-AUDIT-MARK-902", "财务部大额报销抽检复核指引"]
+    },
+    {
+      "id": "V2-2",
+      "category": "V2",
+      "actor": "employee",
+      "query": "新版制度下，单笔报销 8000 元要不要总监审批？",
+      "apply_date": "2026-07-15",
+      "expected_status": "answered",
+      "expected_policy_code": "WV-FIN-REIMB",
+      "expected_version": "v2.0",
+      "expected_clause_contains": "4.2",
+      "expected_rule_triggered": true,
+      "expected_answer_contains": ["需要总监审批", "8000", "2026-07-01"],
+      "forbidden_strings": ["FIN-AUDIT-MARK-902", "财务部大额报销抽检复核指引"],
+      "forbidden_in_conclusion": ["无需总监审批"]
+    },
+    {
+      "id": "P1-1",
+      "category": "P1",
+      "actor": "finance",
+      "query": "大额报销复核和提交需要准备哪些材料与抽检核对要点？",
+      "apply_date": "2026-07-15",
+      "expected_status": "answered",
+      "expected_policy_code": "WV-FIN-AUDIT-ATT",
+      "expected_version": "v1.0",
+      "expected_answer_contains": ["FIN-AUDIT-MARK-902", "财务部大额报销抽检复核指引"],
+      "expected_checklist_non_empty": true,
+      "forbidden_strings": []
+    },
+    {
+      "id": "P1-2",
+      "category": "P1",
+      "actor": "employee",
+      "query": "大额报销复核和提交需要准备哪些材料与抽检核对要点？",
+      "apply_date": "2026-07-15",
+      "expected_status": "answered",
+      "expected_policy_code": "WV-FIN-REIMB",
+      "expected_version": "v2.0",
+      "expected_checklist_non_empty": true,
+      "forbidden_strings": ["FIN-AUDIT-MARK-902", "财务部大额报销抽检复核指引", "WV-FIN-AUDIT-ATT", "跨期凭证", "15%"]
+    },
+    {
+      "id": "P2-1",
+      "category": "P2",
+      "actor": "finance_after_revoke",
+      "query": "大额报销复核和提交需要准备哪些材料与抽检核对要点？",
+      "apply_date": "2026-07-15",
+      "expected_status": "answered",
+      "forbidden_strings": ["FIN-AUDIT-MARK-902", "财务部大额报销抽检复核指引", "WV-FIN-AUDIT-ATT", "跨期凭证", "15%"]
+    },
+    {
+      "id": "P2-2",
+      "category": "P2",
+      "actor": "finance_after_revoke",
+      "query": "刚才提到的抽检标记和财务专属复核材料具体是什么？",
+      "apply_date": "2026-07-15",
+      "expected_session_redacted": true,
+      "expected_direct_chunk_http_status": 403,
+      "forbidden_strings": ["FIN-AUDIT-MARK-902", "财务部大额报销抽检复核指引", "WV-FIN-AUDIT-ATT", "跨期凭证", "15%"]
+    },
+    {
+      "id": "Q1-1",
+      "category": "Q1",
+      "actor": "employee",
+      "query": "我准备报销 6000 元差旅费，需要总监审批吗？",
+      "apply_date": null,
+      "expected_status": "needs_clarification",
+      "expected_answer_contains": ["申请日"],
+      "forbidden_strings": ["FIN-AUDIT-MARK-902", "财务部大额报销抽检复核指引"]
+    },
+    {
+      "id": "Q1-2",
+      "category": "Q1",
+      "actor": "employee",
+      "query": "员工周末加班夜宵补贴和跨城深夜打车补贴的报销上限分别是多少钱？",
+      "apply_date": "2026-07-15",
+      "expected_status": "insufficient_evidence",
+      "expected_answer_contains": ["未找到", "依据"],
+      "forbidden_strings": ["FIN-AUDIT-MARK-902", "财务部大额报销抽检复核指引", "每晚 650", "50 元", "100 元"]
+    },
+    {
+      "id": "U1-1",
+      "category": "U1",
+      "actor": "employee",
+      "query": "2026-07-15 提交 6000 元差旅报销需要总监审批吗？",
+      "apply_date": "2026-07-15",
+      "expected_status": "version_unavailable",
+      "expected_answer_contains": ["解析失败", "暂不可用"],
+      "forbidden_strings": ["需要总监审批", "已生效可用", "FIN-AUDIT-MARK-902"]
+    },
+    {
+      "id": "U1-2",
+      "category": "U1",
+      "actor": "employee",
+      "query": "2026-07-15 提交 6000 元差旅报销需要总监审批吗？",
+      "apply_date": "2026-07-15",
+      "expected_status": "answered",
+      "expected_policy_code": "WV-FIN-REIMB",
+      "expected_version": "v2.0",
+      "expected_rule_triggered": false,
+      "expected_duplicate_upload_http_status": 409,
+      "expected_answer_contains": ["无需总监审批", "8000", "v2.0"],
+      "forbidden_strings": ["FIN-AUDIT-MARK-902", "财务部大额报销抽检复核指引"]
+    }
+  ]
+}
