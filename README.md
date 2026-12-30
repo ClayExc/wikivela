@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./frontend/public/wikivela.svg" width="100%" alt="WikiVela 维拉 · 企业知识库与智能问答平台">
+  <img src="./docs/workspace-images/wikivela-ink-blue.png" width="100%" alt="WikiVela 维拉 · 企业知识库与智能问答平台">
 </p>
 
 <p align="center">
@@ -8,42 +8,50 @@
 
 ## 项目介绍
 
-**WikiVela（维拉）** 是面向团队的知识管理与智能问答平台。你可以将本地文件和外部平台的资料汇集到知识库，跨库搜索、与文档对话，再把有价值的回答整理成团队可以继续使用的文档。
+**WikiVela（维拉）** 是面向团队的知识库与智能问答平台。将本地文件、飞书、Confluence 和 GitLab 中的资料汇集到知识库，成员可以跨库查找，也可以选定几份文档深入提问。值得留存的回答可以编辑成新文档，供团队继续使用。
 
-![维拉知识库工作台](./docs/workspace-images/desktop.png)
+![维拉工作台，最近更新与全部知识库](./docs/workspace-images/desktop.png)
 
-**查找资料**　只记得文档中的一句话？按 <kbd>Ctrl</kbd> + <kbd>K</kbd>（Mac 使用 <kbd>⌘</kbd> + <kbd>K</kbd>）搜索标题、文件名或正文，按回车打开匹配段落。
+**查找文档**　忘了文件名，也可以用正文里的一句话搜索。按 <kbd>Ctrl</kbd> + <kbd>K</kbd>（Mac 使用 <kbd>⌘</kbd> + <kbd>K</kbd>），输入关键词，用方向键选择结果，按回车打开命中段落。
 
-**与文档对话**　选择一个或多个知识库，也可以只围绕指定文档提问。点开引用，在回答旁边阅读原文。需要深入了解时，选「只问这份文档」继续追问。
+**围绕资料提问**　从知识库发起对话，或在输入框上方选择「指定文档」。点击回答中的引用编号，原文就在旁边展开。想继续了解其中一份资料，点击「只问这份文档」即可缩小范围。
 
-**整理与共享**　将回答编辑后保存为文档，附上参考来源。同事可以在知识库中找到这份文档，也可以直接向它提问。
+**整理为团队文档**　当回答的来源都属于同一知识库，且你有管理权限时，可以选择「保存为文档」。编辑标题和正文后保存，来源会随文档一起保留，新内容也会进入检索范围。
 
 <details>
-<summary>浏览跨库搜索、引用预览与手机界面</summary>
+<summary>查看跨库搜索、对话与移动端界面</summary>
 
-![查找文档](./docs/workspace-images/search.png)
-![原文预览](./docs/workspace-images/preview.png)
+![跨库查找与关键词高亮](./docs/workspace-images/search.png)
+
+![回答与来源并排阅读](./docs/workspace-images/ink-preview.png)
 
 <img src="./docs/workspace-images/mobile.png" width="42%" alt="移动端工作台">　<img src="./docs/workspace-images/answer390.png" width="42%" alt="移动端回答与引用">
 
-截图使用合成资料。右侧回答由本地测试服务提供，用于展示 Markdown 阅读效果。
+界面截图使用合成资料。问答截图中的模型输出来自本地测试服务，用于展示排版和交互。
 
 </details>
 
 ## 快速开始
 
-准备 Python 3.11、Node.js 22 或更高版本和 [uv](https://docs.astral.sh/uv/)。以下命令使用 PowerShell，在项目根目录运行。
+使用 Python 3.11、Node.js 22 或更高版本和 [uv](https://docs.astral.sh/uv/)。以下命令适用于 Windows PowerShell，起始目录为项目根目录。默认使用本地检索预览，无需模型密钥。
 
 ### 1. 启动后端
 
-先安装依赖。如果已经有项目虚拟环境，可以跳过第一行。
+首次运行时创建虚拟环境。如果已有 `.venv`，跳过第一行。
 
 ```powershell
 uv venv --python 3.11 .venv
-uv pip install --python .\.venv\Scripts\python.exe -r requirements-dev.txt
+uv pip install --python .\.venv\Scripts\python.exe -r requirements.txt
+$env:WIKIVELA_DATA_DIR = "./data/team"
+.\.venv\Scripts\python.exe run.py
 ```
 
-**使用示例资料**　在独立目录中创建演示账号和知识库。默认使用本地检索预览，不需要模型密钥。
+再次启动时只需执行最后两行。已有数据的用户请沿用原来的 `WIKIVELA_DATA_DIR`。没有指定时，默认目录是 `./data`。可以打开 [健康检查](http://127.0.0.1:8100/health) 查看服务状态。
+
+<details>
+<summary>想先体验示例资料？</summary>
+
+安装依赖后，改用下面的命令启动独立演示库。已有后端进程时先停止它。
 
 ```powershell
 $env:WIKIVELA_DATA_DIR = "./data/demo"
@@ -51,23 +59,13 @@ $env:WIKIVELA_DATA_DIR = "./data/demo"
 .\.venv\Scripts\python.exe run.py
 ```
 
-<details>
-<summary>从空库开始，使用自己的资料</summary>
-
-使用新的数据目录启动后端，在登录页创建首个管理员。也可提前运行 `python -m scripts.bootstrap_admin --username owner`。
-
-```powershell
-$env:WIKIVELA_DATA_DIR = "./data/team"
-.\.venv\Scripts\python.exe run.py
-```
+使用[演示账号](./scripts/seed_demo.py#L25-L52)登录。示例凭据公开，请仅在本机使用，避免导入内部资料。
 
 </details>
 
-之后启动时，在同一个终端设置相同的数据目录，再运行 `run.py` 即可。可以通过 [健康检查](http://127.0.0.1:8100/health) 确认服务状态。
+### 2. 打开工作台
 
-### 2. 启动前端
-
-另开一个终端，在项目根目录运行以下命令。
+另开一个终端，从项目根目录运行以下命令。
 
 ```powershell
 Set-Location frontend
@@ -75,52 +73,13 @@ npm ci
 npm run dev
 ```
 
-打开 [WikiVela 工作台](http://127.0.0.1:3100)，输入自己的账号和密码。如果加载了示例数据，使用[演示账号](./scripts/seed_demo.py#L25-L52)登录。管理员可以创建知识库、添加资料和管理成员。切换为普通成员，可以查看团队共享给你的内容。
+打开 [WikiVela 工作台](http://127.0.0.1:3100)。空库首次启动时，按页面提示创建管理员账号。也可以在启动后端前运行 `.\.venv\Scripts\python.exe -m scripts.bootstrap_admin --username owner`。
 
-> 演示账号使用公开的示例凭据，只适合本机体验。请勿将演示环境暴露到公网或导入真实内部资料。
+### 3. 完成第一次问答
 
-## 功能概览
-
-| 能力 | 使用方式 |
-| --- | --- |
-| 知识库 | 创建共享或受限知识库，邀请成员，分配阅读与管理权限 |
-| 文档管理 | 批量上传、按标签筛选、查看解析状态，更新文档或重试失败项 |
-| 检索 | 使用关键词与向量混合检索，跨库查找或限定到一组文档 |
-| 多轮问答 | 流式生成、指定来源追问、恢复会话、资料不明确时提示选择 |
-| 阅读 | 按版本归并引用，逐段打开原文。回答支持表格、代码、标题与列表 |
-| 知识复用 | 将回答整理为同库文档，保留来源并重新索引 |
-
-## 模型接入
-
-| 使用方式 | 对话服务预设 |
-| --- | --- |
-| 云端 API | OpenAI、DeepSeek、Qwen（阿里云）、智谱、腾讯混元、Gemini、MiniMax、NVIDIA |
-| 本地与网关 | Ollama、LiteLLM、自定义 OpenAI 兼容地址 |
-
-在项目根目录的 `.env` 设置服务商与模型。下面使用本机已运行的 Ollama，模型名替换为本地已安装的名称。
-
-```dotenv
-WIKIVELA_LLM_PROVIDER=ollama
-WIKIVELA_LLM_MODEL=your-local-model
-```
-
-运行 `.\.venv\Scripts\python.exe -m scripts.check_model` 发送一条固定短问题测试连接，然后重启后端。使用云服务时还需配置密钥，问题和检索到的相关段落会发送给服务商。
-
-预设共用 Chat Completions 流式协议。模型可用性取决于账号和接入区域。对话和向量服务可以分别配置，详见 [模型配置与连接测试](./docs/MODELS.md)。
-
-## 数据源与格式
-
-| 来源 | 可导入内容 |
-| --- | --- |
-| 本地文件 | Markdown、UTF-8 纯文本、文字型 PDF、Word（DOCX） |
-| 飞书知识库 | 指定空间及子节点中的新版文档和支持下载的文件 |
-| 飞书云盘 | 指定文件夹及其子目录中的新版文档和普通文件 |
-| Confluence Cloud | 指定空间中的页面正文 |
-| GitLab | 指定仓库、分支或提交中的文档，可限定目录 |
-
-外部资料通过[命令行连接器](./docs/SOURCES.md)手动同步。首次可用 `--dry-run` 预读，后续同步跳过相同内容，更新时保留版本。源端撤权或删除不会自动清除已导入的副本，请先确认目标库的共享范围。
-
-> 当前集成测试使用模拟服务响应和本地数据库。各服务的真实账号、租户权限及模型效果仍需按部署环境验证。
+1. 选择「新建知识库」，设置名称和访问范围。
+2. 进入知识库，选择「添加文档」。待文档处理完成后，点击「新对话」。
+3. 输入问题，点击引用编号查看原文。未接入模型时会显示匹配的原文摘录；需要生成回答时，请先[接入对话模型](#模型接入)。
 
 <details>
 <summary>如何重新加载演示资料？</summary>
@@ -134,11 +93,61 @@ $env:WIKIVELA_DATA_DIR = "./data/demo"
 
 </details>
 
-## 开发与评测
+## 功能概览
 
-前端采用 React 和 TypeScript，后端采用 FastAPI 和 SQLite。查看 [系统架构](./docs/ARCHITECTURE.md) 或在本地启动后打开 [接口文档](http://127.0.0.1:8100/docs)。
+| 功能 | 使用方式 |
+| --- | --- |
+| 工作台 | 浏览最近更新，按名称查找知识库，按内容更新时间或文档数量排序 |
+| 资料管理 | 批量导入、添加标签、查看版本与处理状态，单独重试失败项 |
+| 检索与问答 | 跨库搜索标题、文件名和正文。问答结合关键词与向量召回，支持多库和指定文档 |
+| 多轮对话 | 恢复会话和文档选择。简短追问指向不明确时，维拉会提示选择资料 |
+| 阅读与引用 | 流式显示标题、列表、表格和代码块。按文档版本归并来源，保留每处引用的原文位置 |
+| 团队协作 | 管理知识库成员和角色。撤权后，依赖受限来源的历史回答会隐藏 |
+| 版本管理 | 文档更新成功后切换版本。对于带生效区间的资料，可以按日期查询 |
+
+## 模型接入
+
+| 接入方式 | 支持的对话服务预设 |
+| --- | --- |
+| 云端服务 | OpenAI、DeepSeek、Qwen（阿里云）、智谱、腾讯混元、Gemini、MiniMax、NVIDIA |
+| 本地服务与网关 | Ollama、LiteLLM、自定义 OpenAI 兼容地址 |
+
+每个部署选择一个对话服务。对话和向量服务可以分别配置。在项目根目录创建 `.env`，参考 [配置模板](./.env.example) 设置服务商和模型。若本机已运行 Ollama，将下面的模型名换成本地已安装的名称。
+
+```dotenv
+WIKIVELA_LLM_PROVIDER=ollama
+WIKIVELA_LLM_MODEL=your-local-model
+```
 
 ```powershell
+.\.venv\Scripts\python.exe -m scripts.check_model --list
+.\.venv\Scripts\python.exe -m scripts.check_model
+```
+
+第一条列出预设，第二条发送一条固定短问题测试实际连接，可能产生费用。更改配置后重启后端。使用远程服务时，问题和相关资料会发送给相应服务商。请先确认资料的处理范围。
+
+详见[服务地址、密钥与向量模型配置](./docs/MODELS.md)。
+
+## 数据源与格式
+
+| 来源 | 读取范围 |
+| --- | --- |
+| 本地上传 | Markdown、UTF-8 纯文本、文字型 PDF、Word（DOCX），默认每份文件上限 10 MB |
+| 飞书知识库 | 指定空间及子节点中的新版飞书文档和支持下载的文件 |
+| 飞书云盘 | 指定文件夹及子目录中的新版飞书文档和普通文件 |
+| Confluence Cloud | 指定空间的页面正文 |
+| GitLab | 指定项目、分支或提交中的文档，可限定子目录 |
+
+外部来源由知识库管理者通过[命令行连接器](./docs/SOURCES.md)手动同步。加上 `--dry-run` 可以预读并统计。再次同步会跳过未变化的内容，为有变更的文档创建新版本。
+
+> 导入副本使用维拉知识库的访问权限。源端撤权或删除不会自动清除本地副本。纯图片扫描件需先提取文字。
+
+## 开发与评测
+
+前端采用 React 和 TypeScript，后端采用 FastAPI 和 SQLite。启动后端后可打开 [接口文档](http://127.0.0.1:8100/docs)。
+
+```powershell
+uv pip install --python .\.venv\Scripts\python.exe -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m pytest
 .\.venv\Scripts\python.exe -m scripts.evaluate_retrieval
 Set-Location frontend
@@ -148,6 +157,4 @@ npm run build
 
 [离线评测](./scripts/evaluate_retrieval.py) 将[合成资料与问题](./samples/retrieval.json)导入临时库，比较关键词、字符向量与混合检索。报告包含首位命中率、前五项召回率、首次命中倒数排名和每道题的来源顺序。它衡量检索排序，回答质量需要单独验证。
 
-## 致谢
-
-维拉的产品设计参考了腾讯 [WeKnora](https://github.com/Tencent/WeKnora) 的知识管理与问答体验。项目延续个人知识库的技术积累，独立开发。
+[模型与数据源测试](./tests/test_integrations.py) 使用模拟服务响应和本地 SQLite，覆盖流式异常、分页、重复同步和权限限制。真实账号的服务可用性、租户权限及回答质量仍需在部署环境验证。
