@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "WikiVela"
-    app_version: str = "0.2.0"
+    app_version: str = "0.7.0"
     host: str = "127.0.0.1"
     port: int = 8100
     data_dir: str = "./data"
@@ -81,6 +81,7 @@ class Settings(BaseSettings):
 
     # 可选大模型（留空时严格运行于「检索预览」模式，绝不伪造大模型效果）
     llm_provider: Provider = "custom"
+    provider_keys: dict[Provider, str] = Field(default_factory=dict, repr=False)
     llm_api_key: str = Field(default="", repr=False)
     llm_base_url: str = ""
     llm_model: str = ""

@@ -3,69 +3,177 @@
 </p>
 
 <p align="center">
-  <a href="#项目介绍">项目介绍</a> · <a href="#快速开始">快速开始</a> · <a href="#功能概览">功能概览</a> · <a href="#模型接入">模型接入</a> · <a href="#数据源与格式">数据源与格式</a> · <a href="#开发与评测">开发与评测</a>
+  <strong>面向团队与企业的私有化智能知识库、团队 Wiki 与业务助手平台</strong>
 </p>
 
-## 项目介绍
+<p align="center">
+  <img src="https://img.shields.io/badge/Version-v0.7.0-233d70" alt="Version v0.7.0">
+  <img src="https://img.shields.io/badge/Python-3.11+-3776ab" alt="Python 3.11+">
+  <img src="https://img.shields.io/badge/Frontend-React%2019%20%2B%20TypeScript-1f6feb" alt="React 19 + TypeScript">
+  <img src="https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLite%20WAL-0f766e" alt="FastAPI + SQLite WAL">
+</p>
 
-**WikiVela（维拉）** 是面向团队的知识库与智能问答平台。将本地文件、飞书、Confluence 和 GitLab 中的资料汇集到知识库，成员可以跨库查找，也可以选定几份文档深入提问。值得留存的回答可以编辑成新文档，供团队继续使用。
+<p align="center">
+  <a href="#项目简介">项目简介</a> ·
+  <a href="#核心特性">核心特性</a> ·
+  <a href="#界面预览">界面预览</a> ·
+  <a href="#架构设计">架构设计</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#模型接入与数据源">模型接入与数据源</a> ·
+  <a href="#实测性能与容量边界">实测性能与容量边界</a> ·
+  <a href="#开发测试与离线评测">开发与评测</a>
+</p>
 
-![维拉工作台，最近更新与全部知识库](./docs/workspace-images/ink-desktop.png)
+---
 
-**查找文档**　忘了文件名，也可以用正文里的一句话搜索。按 <kbd>Ctrl</kbd> + <kbd>K</kbd>（Mac 使用 <kbd>⌘</kbd> + <kbd>K</kbd>），输入关键词，用方向键选择结果，按回车打开命中段落。
+## 项目简介
 
-**围绕资料提问**　从知识库发起对话，或在输入框上方选择「指定文档」。点击回答中的引用编号，原文就在旁边展开。想继续了解其中一份资料，点击「只问这份文档」即可缩小范围。
+**WikiVela（维拉）** 是一款支持私有化部署的企业级智能知识库与业务助手平台。平台将分散在本地文档、飞书、Confluence 和 GitLab 中的业务资料沉淀为受权限保护的结构化知识库，提供**严格溯源的混合检索问答**、**可协同演进的团队 Wiki**、**审批制 ReAct 业务助手（含 MCP 工具接入）**以及**企业级身份与安全治理**能力。
 
-**整理为团队文档**　当回答的来源都属于同一知识库，且你有管理权限时，可以选择「保存为文档」。编辑标题和正文后保存，来源会随文档一起保留，新内容也会进入检索范围。
+与仅依赖提示词拼接的问答原型不同，WikiVela 坚持四项核心工程原则：
+
+- **先授权后检索**：所有检索、问答、Wiki、业务助手与外部渠道均在服务端按用户角色与文档生效日期严格过滤白名单，从查询源头隔绝越权泄露。
+- **可核验、不伪造**：未接入大模型时诚实运行于「检索预览」模式并直接呈现原文片段；接入模型后强制按文档版本归并引用，点击编号即可并排阅读原文出处。
+- **写操作强审批与密钥隔离**：业务助手触发文档或 Wiki 写入必须经过人工确认；所有外部数据源、SSO 与机器人密钥仅通过环境变量别名挂载，数据库不落盘明文密钥。
+- **轻量单机起步，边界透明**：默认零外部中间件即可在单机启动运行，同时提供版本化数据库迁移、实测压测数据与清晰的容量升级触发线。
+
+---
+
+## 核心特性
+
+### 1. 多格式工业解析与异步批量入库
+- **8 类企业文档格式**：原生支持 Markdown (`.md`)、纯文本 (`.txt`)、文字型 PDF (`.pdf`)、Word (`.docx`)、Excel (`.xlsx`，多工作表表头保真 Markdown 表格与行范围定位)、PowerPoint (`.pptx`，逐页正文、嵌入表格与演讲者备注)、CSV (`.csv`，UTF-8/BOM/GB18030 自动探测) 与 HTML (`.html/.htm`，剔除脚本样式语义抽取)。
+- **扫描件 PDF 外部 OCR 钩子**：配置 `WIKIVELA_OCR_ENDPOINT` 后自动转交外部 OCR 服务识别并保留页码定位；未配置时保持安全拒收，绝不写入空白索引。
+- **非阻塞异步入库队列**：企业批量上传接口（`202 Accepted`）支持大文件队列化解析与逐文件状态追踪，单文件失败互不拖垮，并支持单条失败项原地重试。
+
+### 2. 先授权过滤的混合检索与可信溯源
+- **BM25 + 向量余弦 + 加权 RRF 融合**：结合中文 `jieba` 分词（保留完整制度文号与条款编号）与向量语义召回，按单文档多样性控制避免单一长文刷屏。
+- **Epoch 强一致检索缓存**：基于 SQLite 触发器维护 `chunk_cache_epoch`，结合 `version_id` 分块缓存、65,536 分词缓存与 BLAS 向量矩阵乘，在保证任意数据改动即时生效的前提下显著压低并发检索延迟。
+- **全链路溯源与检索检查**：流式展示 Markdown 表格与代码块，点击 `[1]` 引用编号即在侧栏高亮原文行号/页码/工作表行范围；管理者可通过「检索检查」与「分块预览」直观排查召回排序与向量兼容性。
+
+### 3. 团队 Wiki 与自动整理
+- **结构化沉淀与来源联动**：支持从同库文档段落手工编纂或基于模型生成 Wiki 草稿，并将高质量问答一键保存为团队文档或 Wiki 页面；关联源文档更新时自动标记待复核。
+- **自动整理与人工保护**：支持按标签归组或按内容相似度自动发现专题草稿，已手工编辑的主题受保护不被覆盖；内置修订历史对比、一键恢复与 409 并发冲突草稿保护。
+
+### 4. ReAct 业务助手与 MCP 工具生态
+- **多步推理与可视化轨迹**：支持为不同业务场景配置专属助手（绑定知识库范围与可用工具集），实时流式输出「思考 → 工具调用 → 观察结果 → 最终回答」。
+- **内置工具 + MCP 协议接入**：内置知识库检索、原文读取、Wiki 查询、制度规则核对及审批制草稿写入；管理员可接入外部 HTTP MCP 服务，内置协议白名单、内网/元数据 SSRF 拦截与超时熔断。
+- **高风险写入人工确认**：任何写操作均生成待审批动作卡片，必须由具备目标库管理权限的用户显式确认后才会落库。
+
+### 5. 数据源中心、持久调度与企业渠道
+- **增量同步与冲突策略**：统一管理飞书知识库、飞书云盘、Confluence Cloud 与 GitLab 数据源，支持预读（`dry-run`）、周期定时同步、本地修改保护与源端删除隔离策略，内置 HTTP `429 Retry-After` 与 `5xx` 退避重试。
+- **持久任务队列与观测面板**：基于 SQLite 的持久化任务调度与重试机制，实时追踪同步任务、助手运行耗时、Token 用量与审计记录。
+- **作用域 API Key 与真实企业渠道**：支持细粒度作用域、过期时间、撤销与限流的开放 API Key，网页嵌入组件，以及符合官方规范的**企业微信 `WXBizMsgCrypt`（AES-256-CBC + SHA1 + XML）**与**飞书事件订阅 2.0（AES-256-CBC + `url_verification`）**协议网关。
+
+### 6. 企业身份治理与防篡改安全审计
+- **OIDC / OAuth2 PKCE S256 单点登录**：内置一次性 `sso_states` 防重放与 JIT 自动建号；配置并启用后登录页自动展示企业 SSO 入口。
+- **部门动态 RBAC 与组织架构同步**：配置「部门 → 知识库」映射后，新员工入职自动获权，员工转岗自动撤回旧部门独占权限并授予新部门权限，离职（`is_active=false`）瞬间吊销全部活跃会话与成员权限。
+- **持久化限流与防篡改审计链**：滑动窗口限流落盘至 SQLite（跨重启一致）；关键治理与安全事件写入带前驱哈希的 SHA-256 审计链（自动对手机号、身份证、邮箱与密钥 PII 脱敏），支持管理员一键校验篡改或删行。
+
+---
+
+## 界面预览
+
+![WikiVela 维拉工作台：最近更新与全部知识库](./docs/workspace-images/ink-desktop.png)
 
 <details>
-<summary>查看跨库搜索、对话与移动端界面</summary>
+<summary>展开查看：企业治理控制台、跨库搜索、原文并排阅读与移动端适配</summary>
 
+#### 企业治理与防篡改审计链
+![企业治理与防篡改审计链校验](./docs/workspace-images/ink-enterprise.png)
+
+#### 跨库全局搜索（Ctrl/⌘ + K）与原文并排阅读
 ![跨库查找与关键词高亮](./docs/workspace-images/ink-search.png)
 
-![回答与来源并排阅读](./docs/workspace-images/ink-preview.png)
+![回答与原文出处并排阅读](./docs/workspace-images/ink-preview.png)
 
-<img src="./docs/workspace-images/ink-mobile.png" width="42%" alt="移动端工作台">　<img src="./docs/workspace-images/answer390.png" width="42%" alt="移动端回答与引用">
+#### 移动端自适应（390px 零横向溢出）
+<p>
+  <img src="./docs/workspace-images/ink-mobile.png" width="42%" alt="移动端工作台">
+  &nbsp;&nbsp;
+  <img src="./docs/workspace-images/answer390.png" width="42%" alt="移动端回答与引用">
+</p>
 
-界面截图使用合成资料。问答截图中的模型输出来自本地测试服务，用于展示排版和交互。
+> 以上界面截图均基于隔离的合成测试数据生成，不涉及任何真实企业数据或生产密钥。
 
 </details>
 
+---
+
+## 架构设计
+
+WikiVela 采用**前后端分离 + 轻量单机内核**架构，将检索安全边界、异步处理与企业协议网关清晰解耦：
+
+```mermaid
+flowchart TD
+    UI["Web 工作台 & 企业治理台\n(React 19 + TypeScript + Vite)"] --> API
+    BOT["企业微信 WXBizMsgCrypt / 飞书事件 2.0\n网页嵌入 / 作用域 Open API"] --> API
+
+    subgraph Backend["WikiVela FastAPI 后端服务"]
+        API["REST & SSE 网关\n(OIDC PKCE SSO · 动态 RBAC · 持久化限流)"]
+        ING["多格式解析与异步队列\n(.md/.txt/.pdf+OCR/.docx/.xlsx/.pptx/.csv/.html)"]
+        RET["先授权混合检索引擎\n(Epoch 缓存 · BM25Plus · BLAS 向量余弦 · RRF)"]
+        WIKI["团队 Wiki & 自动整理\n(来源追踪 · 变更影响 · 修订对比)"]
+        AGT["ReAct 业务助手 & MCP 网关\n(多步轨迹 · 写操作审批 · SSRF 防护)"]
+        SYNC["数据源中心 & 持久调度器\n(飞书 / Confluence / GitLab · 429 退避)"]
+    end
+
+    API --> ING & RET & WIKI & AGT & SYNC
+    ING & RET & WIKI & AGT & SYNC --> DB[("SQLite WAL + 版本化迁移\n(文档/分块/向量/任务/防篡改审计链)")]
+    RET -. "可选接入" .-> LLM["对话与向量模型\n(OpenAI / DeepSeek / Qwen / Ollama 等)"]
+    ING -. "可选接入" .-> OCR["外部 OCR HTTP 服务\n(WIKIVELA_OCR_ENDPOINT)"]
+```
+
+| 模块 | 核心职责 | 关键目录 |
+| --- | --- | --- |
+| **Web 工作台** | 知识库管理、流式问答与溯源阅读、Wiki、业务助手、数据源与企业治理台 | `frontend/src/` |
+| **核心知识与检索** | 权限空间、文档版本状态机、Epoch 一致性缓存与混合检索排序 | `backend/services/`, `backend/retrieval/`, `backend/storage/` |
+| **多格式解析与异步入库** | 8 类格式解析、表格保真切分、OCR 钩子与 `202` 异步导入批次 | `backend/ingestion/`, `backend/enterprise/async_ingest.py` |
+| **业务助手与 MCP** | 多步推理执行器、工具注册与审批流、MCP HTTP 客户端 | `backend/agents/`, `backend/api/agents.py` |
+| **数据源、任务与企业治理** | 增量连接器、持久队列、OIDC SSO、部门动态 RBAC、真企微/飞书协议、审计哈希链与迁移 | `backend/integrations/`, `backend/jobs/`, `backend/enterprise/` |
+
+---
+
 ## 快速开始
 
-使用 Python 3.11、Node.js 22 或更高版本和 [uv](https://docs.astral.sh/uv/)。以下命令适用于 Windows PowerShell，起始目录为项目根目录。默认使用本地检索预览，无需模型密钥。
+### 方式一：本地源码启动（推荐开发与单机体验）
 
-### 1. 启动后端
+前置环境：Python 3.11+、Node.js 22+、[uv](https://docs.astral.sh/uv/)。默认以「本地检索预览」模式运行，**无需预先配置任何模型密钥**。
 
-首次运行时创建虚拟环境。如果已有 `.venv`，跳过第一行。
+#### 1. 启动后端（Windows PowerShell）
 
 ```powershell
+# 克隆仓库
+git clone https://github.com/ClayExc/wikivela.git
+cd wikivela
+
+# 创建虚拟环境并安装依赖
 uv venv --python 3.11 .venv
 uv pip install --python .\.venv\Scripts\python.exe -r requirements.txt
+
+# 复制环境模板并启动服务（默认监听 http://127.0.0.1:8100）
+Copy-Item .env.example .env
 $env:WIKIVELA_DATA_DIR = "./data/team"
 .\.venv\Scripts\python.exe run.py
 ```
 
-再次启动时只需执行最后两行。已有数据的用户请沿用原来的 `WIKIVELA_DATA_DIR`。没有指定时，默认目录是 `./data`。可以打开 [健康检查](http://127.0.0.1:8100/health) 查看服务状态。
-
 <details>
-<summary>想先体验示例资料？</summary>
+<summary>Linux / macOS 启动命令</summary>
 
-安装依赖后，改用下面的命令启动独立演示库。已有后端进程时先停止它。
-
-```powershell
-$env:WIKIVELA_DATA_DIR = "./data/demo"
-.\.venv\Scripts\python.exe -m scripts.seed_demo
-.\.venv\Scripts\python.exe run.py
+```bash
+uv venv --python 3.11 .venv
+uv pip install --python .venv/bin/python -r requirements.txt
+cp .env.example .env
+WIKIVELA_DATA_DIR=./data/team .venv/bin/python run.py
 ```
-
-使用[演示账号](./scripts/seed_demo.py#L25-L52)登录。示例凭据公开，请仅在本机使用，避免导入内部资料。
 
 </details>
 
-### 2. 打开工作台
+启动后可访问 `http://127.0.0.1:8100/health` 查看健康状态，或访问 `http://127.0.0.1:8100/docs` 查看完整 OpenAPI 文档。
 
-另开一个终端，从项目根目录运行以下命令。
+#### 2. 启动前端工作台
+
+另开一个终端窗口：
 
 ```powershell
 Set-Location frontend
@@ -73,88 +181,128 @@ npm ci
 npm run dev
 ```
 
-打开 [WikiVela 工作台](http://127.0.0.1:3100)。空库首次启动时，按页面提示创建管理员账号。也可以在启动后端前运行 `.\.venv\Scripts\python.exe -m scripts.bootstrap_admin --username owner`。
-
-### 3. 完成第一次问答
-
-1. 选择「新建知识库」，设置名称和访问范围。
-2. 进入知识库，选择「添加文档」。待文档处理完成后，点击「新对话」。
-3. 输入问题，点击引用编号查看原文。未接入模型时会显示匹配的原文摘录；需要生成回答时，请先[接入对话模型](#模型接入)。
+浏览器打开 `http://127.0.0.1:3100`。首次空库启动时，按页面引导创建首个管理员账号即可进入工作台（也可通过 `.\.venv\Scripts\python.exe -m scripts.bootstrap_admin --username owner` 命令行初始化）。
 
 <details>
-<summary>如何重新加载演示资料？</summary>
+<summary>想一键体验内置示例数据？</summary>
 
-以下操作会删除演示目录中的现有内容并重新初始化，包括你在演示库中新增的文档和对话。先停止后端，确认目录只用于演示。
+停止后端后，使用独立演示目录初始化示例知识库与测试账号（仅限本机体验，切勿导入内部敏感资料）：
 
 ```powershell
 $env:WIKIVELA_DATA_DIR = "./data/demo"
-.\.venv\Scripts\python.exe -m scripts.reset_demo_data
+.\.venv\Scripts\python.exe -m scripts.seed_demo
+.\.venv\Scripts\python.exe run.py
 ```
+
+演示账号清单见 [scripts/seed_demo.py](./scripts/seed_demo.py#L25-L52)。如需重置演示库，执行 `.\.venv\Scripts\python.exe -m scripts.reset_demo_data`。
 
 </details>
 
-## 功能概览
+### 方式二：Docker Compose 容器化部署
 
-| 功能 | 使用方式 |
+项目在 `deploy/` 目录下提供了多阶段生产 `Dockerfile`、`docker-compose.yml`、Nginx 反向代理与 SQLite 备份恢复脚本（详见 [deploy/README.md](./deploy/README.md)）：
+
+```bash
+cp .env.example .env
+# 编辑 .env，至少修改 WIKIVELA_SESSION_SECRET 为高强度随机串
+docker compose -f deploy/docker-compose.yml up -d --build
+```
+
+> 说明：当前发版环境宿主机未启动 Docker 守护进程，容器编排文件已按生产规范就绪但尚未在本次发版机执行 `docker compose up` 实机构建验证；生产上线前建议在目标 Linux 服务器完成容器构建与健康检查。
+
+---
+
+## 模型接入与数据源
+
+### 对话与向量模型
+
+对话模型与向量模型可分别配置，支持在 `.env` 中预配或由系统管理员在「模型设置」页在线试连、启用与恢复：
+
+| 类型 | 支持的服务商与协议 |
 | --- | --- |
-| 工作台 | 浏览最近更新，按名称查找知识库，按内容更新时间或文档数量排序 |
-| 资料管理 | 批量导入、添加标签、查看版本与处理状态，单独重试失败项 |
-| 检索与问答 | 跨库搜索标题、文件名和正文。问答结合关键词与向量召回，支持多库和指定文档 |
-| 多轮对话 | 恢复会话和文档选择。简短追问指向不明确时，维拉会提示选择资料 |
-| 阅读与引用 | 流式显示标题、列表、表格和代码块。按文档版本归并来源，保留每处引用的原文位置 |
-| 团队协作 | 管理知识库成员和角色。撤权后，依赖受限来源的历史回答会隐藏 |
-| 版本管理 | 文档更新成功后切换版本。对于带生效区间的资料，可以按日期查询 |
+| **云端对话模型** | OpenAI、DeepSeek、Qwen（通义千问）、智谱 GLM、腾讯混元、Gemini、MiniMax、NVIDIA |
+| **本地与网关** | Ollama、LiteLLM、任意 OpenAI 兼容端点 |
+| **向量后端** | `ngram_cosine`（默认零下载轻量向量）、`sentence_transformers`（本地 BGE 等）、`openai_compatible` |
 
-## 模型接入
-
-| 接入方式 | 支持的对话服务预设 |
-| --- | --- |
-| 云端服务 | OpenAI、DeepSeek、Qwen（阿里云）、智谱、腾讯混元、Gemini、MiniMax、NVIDIA |
-| 本地服务与网关 | Ollama、LiteLLM、自定义 OpenAI 兼容地址 |
-
-每个部署选择一个对话服务。对话和向量服务可以分别配置。在项目根目录创建 `.env`，参考 [配置模板](./.env.example) 设置服务商和模型。若本机已运行 Ollama，将下面的模型名换成本地已安装的名称。
+示例（对接本地 Ollama）：
 
 ```dotenv
 WIKIVELA_LLM_PROVIDER=ollama
-WIKIVELA_LLM_MODEL=your-local-model
+WIKIVELA_LLM_MODEL=qwen2.5:14b
 ```
+
+通过命令行验证模型连通性：
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.check_model --list
 .\.venv\Scripts\python.exe -m scripts.check_model
 ```
 
-第一条列出预设，第二条发送一条固定短问题测试实际连接，可能产生费用。更改配置后重启后端。使用远程服务时，问题和相关资料会发送给相应服务商。请先确认资料的处理范围。
+详细配置、安全提示与旧库向量重建步骤见 [docs/MODELS.md](./docs/MODELS.md)。
 
-详见[服务地址、密钥与向量模型配置](./docs/MODELS.md)。
+### 外部数据源与企业协议
 
-## 数据源与格式
+| 接入类别 | 支持范围 | 配置入口与说明 |
+| --- | --- | --- |
+| **本地多格式导入** | `.md` / `.txt` / `.pdf`（含 OCR 钩子）/ `.docx` / `.xlsx` / `.pptx` / `.csv` / `.html` | 知识库上传或「企业治理 → 异步多格式导入」 |
+| **外部知识同步** | 飞书知识库、飞书云盘、Confluence Cloud、GitLab | 「数据源与渠道」可视化配置或 CLI（[docs/SOURCES.md](./docs/SOURCES.md)） |
+| **企业单点登录** | 标准 OIDC / OAuth2（授权码 + PKCE S256） | 「企业治理 → SSO 与组织权限」，密钥通过 `WIKIVELA_SSO_<ALIAS>_SECRET` 注入 |
+| **企业机器人协议** | 企业微信 `WXBizMsgCrypt`、飞书事件订阅 2.0 | `/api/v1/enterprise/protocols/{wecom,feishu}/{channel_id}`，支持后台一键本机加密往返自检 |
 
-| 来源 | 读取范围 |
-| --- | --- |
-| 本地上传 | Markdown、UTF-8 纯文本、文字型 PDF、Word（DOCX），默认每份文件上限 10 MB |
-| 飞书知识库 | 指定空间及子节点中的新版飞书文档和支持下载的文件 |
-| 飞书云盘 | 指定文件夹及子目录中的新版飞书文档和普通文件 |
-| Confluence Cloud | 指定空间的页面正文 |
-| GitLab | 指定项目、分支或提交中的文档，可限定子目录 |
+---
 
-外部来源由知识库管理者通过[命令行连接器](./docs/SOURCES.md)手动同步。加上 `--dry-run` 可以预读并统计。再次同步会跳过未变化的内容，为有变更的文档创建新版本。
+## 实测性能与容量边界
 
-> 导入副本使用维拉知识库的访问权限。源端撤权或删除不会自动清除本地副本。纯图片扫描件需先提取文字。
+以下数据均通过独立压测脚本 [scripts/benchmark_scale.py](./scripts/benchmark_scale.py) 在隔离目录实测产生（真实生成 `.md` / `.xlsx` / `.csv` 混合文档，叠加 20 线程并发混合检索 + 40 次后台并发 SQLite 写入；完整报告见 [docs/v07/SCALE_BENCHMARK.md](./docs/v07/SCALE_BENCHMARK.md)）：
 
-## 开发与评测
+| 实测指标 | 部门级规模（100 文档 / 2,150 分块） | 万级分块规模（500 文档 / 10,750 分块） |
+| --- | --- | --- |
+| 批量解析与入库耗时 | 11.19 s（192.1 chunks/s） | 51.65 s（208.1 chunks/s） |
+| SQLite 数据文件体积 | 9.72 MB | 47.38 MB |
+| 并发检索负载 | 20 并发 × 100 次查询 + 40 后台写 | 20 并发 × 100 次查询 + 40 后台写 |
+| **稳态混合检索吞吐（QPS）** | **93.83 req/s** | **17.68 req/s** |
+| **稳态 P50 / P95 / P99 延迟** | **206 ms / 280 ms / 296 ms** | **1,097 ms / 1,296 ms / 1,368 ms** |
+| 冷启动首次查询（写入失效重建） | 3.78 s | 13.49 s |
+| SQLite 锁冲突（查询 / 后台写入） | **0 / 0** | **0 / 0** |
+| 进程峰值内存（Peak RSS） | 205 MB | 389 MB |
 
-前端采用 React 和 TypeScript，后端采用 FastAPI 和 SQLite。启动后端后可打开 [接口文档](http://127.0.0.1:8100/docs)。
+**诚实的适用边界与升级触发线**：
+
+- **当前最佳适用区**：单机部署的中小企业与部门级知识库（**≤ 500–2,000 份文档 / ≤ 1–5 万活跃分块**），稳态并发下可保持零锁冲突与百毫秒至秒级响应。
+- **何时需要升级外置数据库**：当活跃分块突破 **5–10 万 chunks**、存在**高频持续写入与实时高并发检索叠加**（每次写入后触发缓存冷重建），或需要**多副本水平扩容 / 高可用主从切换**时，需将存储与检索迁移至 `PostgreSQL + pgvector + Redis` 与对象存储（S3/MinIO）。
+
+---
+
+## 开发、测试与离线评测
+
+安装开发依赖后可运行全量自动化回归、离线检索评测与规模压测：
 
 ```powershell
+# 后端全量测试（85 项自动化用例）
 uv pip install --python .\.venv\Scripts\python.exe -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m pytest -q
+
+# 检索离线评测与规模化并发压测
 .\.venv\Scripts\python.exe -m scripts.evaluate_retrieval
+.\.venv\Scripts\python.exe -m scripts.evaluate_v03
+.\.venv\Scripts\python.exe scripts\benchmark_scale.py
+
+# 前端类型检查、组件单测（27 项）与生产构建
 Set-Location frontend
+npm run typecheck
 npm test
 npm run build
 ```
 
-[离线评测](./scripts/evaluate_retrieval.py) 将[合成资料与问题](./samples/retrieval.json)导入临时库，比较关键词、字符向量与混合检索。报告包含首位命中率、前五项召回率、首次命中倒数排名和每道题的来源顺序。它衡量检索排序，回答质量需要单独验证。
+---
 
-[模型与数据源测试](./tests/test_integrations.py) 使用模拟服务响应和本地 SQLite，覆盖流式异常、分页、重复同步和权限限制。真实账号的服务可用性、租户权限及回答质量仍需在部署环境验证。
+## 版本演进与路线图
+
+| 版本 | 核心里程碑 | 详细文档 |
+| --- | --- | --- |
+| **v0.1 – v0.2** | 权限隔离工作台、混合检索、原文溯源、墨蓝阅读体验统一、外部数据源 CLI | [docs/SOURCES.md](./docs/SOURCES.md) |
+| **v0.3** | 模型设置与在线试连、资料分块预览、检索检查面板、向量重建与兼容降级 | [docs/V03_ACCEPTANCE.md](./docs/V03_ACCEPTANCE.md) |
+| **v0.4** | 团队 Wiki、来源变更影响追踪、修订历史对比恢复、按内容自动整理专题 | [docs/V04_ACCEPTANCE.md](./docs/V04_ACCEPTANCE.md) |
+| **v0.5 – v0.6** | ReAct 业务助手、审批制写工具、MCP 接入、可视化数据源中心、持久队列、开放 API 与企业渠道 | [docs/V05_V06_HANDOFF.md](./docs/V05_V06_HANDOFF.md) |
+| **v0.7（当前）** | `.xlsx/.pptx/.csv/.html` + OCR 异步入库、真企微/飞书协议、OIDC PKCE SSO、部门动态 RBAC、持久化限流、防篡改审计链、版本化迁移与 Epoch 检索加速 | [docs/V07_ENTERPRISE_HANDOFF.md](./docs/V07_ENTERPRISE_HANDOFF.md) |
+| **v0.8（规划）** | PostgreSQL + `pgvector` 分布式存储适配、SQLite FTS5 持久化倒排索引、Docker CI 实机验证、多模态图文理解 | — |
