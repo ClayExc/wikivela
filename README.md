@@ -293,16 +293,3 @@ npm run typecheck
 npm test
 npm run build
 ```
-
----
-
-## 版本演进与路线图
-
-| 版本 | 核心里程碑 | 详细文档 |
-| --- | --- | --- |
-| **v0.1 – v0.2** | 权限隔离工作台、混合检索、原文溯源、墨蓝阅读体验统一、外部数据源 CLI | [docs/SOURCES.md](./docs/SOURCES.md) |
-| **v0.3** | 模型设置与在线试连、资料分块预览、检索检查面板、向量重建与兼容降级 | [docs/V03_ACCEPTANCE.md](./docs/V03_ACCEPTANCE.md) |
-| **v0.4** | 团队 Wiki、来源变更影响追踪、修订历史对比恢复、按内容自动整理专题 | [docs/V04_ACCEPTANCE.md](./docs/V04_ACCEPTANCE.md) |
-| **v0.5 – v0.6** | ReAct 业务助手、审批制写工具、MCP 接入、可视化数据源中心、持久队列、开放 API 与企业渠道 | [docs/V05_V06_HANDOFF.md](./docs/V05_V06_HANDOFF.md) |
-| **v0.7（当前）** | `.xlsx/.pptx/.csv/.html` + OCR 异步入库、真企微/飞书协议、OIDC PKCE SSO、部门动态 RBAC、持久化限流、防篡改审计链、版本化迁移与 Epoch 检索加速 | [docs/V07_ENTERPRISE_HANDOFF.md](./docs/V07_ENTERPRISE_HANDOFF.md) |
-| **v0.8（规划）** | PostgreSQL + `pgvector` 分布式存储适配、SQLite FTS5 持久化倒排索引、Docker CI 实机验证、多模态图文理解 | — |
