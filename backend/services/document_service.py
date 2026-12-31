@@ -21,6 +21,7 @@ from typing import Any, Sequence
 import yaml
 
 from backend.core.config import SUPPORTED_UPLOAD_FORMATS, Settings
+from backend.services.wiki_organizer import after_document
 from backend.core.exceptions import (
     AppError,
     ConflictError,
@@ -29,7 +30,7 @@ from backend.core.exceptions import (
     ValidationError,
 )
 from backend.ingestion.document_parser import parse_document_by_format
-from backend.ingestion.embeddings import EmbeddingProvider
+from backend.ingestion.embeddings import EmbeddingProvider, encoder_id
 from backend.ingestion.markdown_parser import (
     MarkdownParseError,
     parse_iso_date,
@@ -156,6 +157,7 @@ class DocumentService:
     def _execute_ingestion(
         self,
         *,
+        actor: UserRecord,
         version_id: str,
         doc_id: str,
         kb_id: str,
@@ -226,7 +228,7 @@ class DocumentService:
                     "paragraph_start": chunk.paragraph_start,
                     "paragraph_end": chunk.paragraph_end,
                     "vector": vec,
-                    "embedding_backend": self.embedder.backend_name,
+                    "embedding_backend": encoder_id(self.embedder),
                 }
                 for chunk, vec in zip(parsed.chunks, vectors, strict=True)
             ]
@@ -317,6 +319,8 @@ class DocumentService:
 
         stored = self.doc_repo.get_version(version_id)
         assert stored is not None
+        if stored["index_status"] == "ready":
+            after_document(self.doc_repo.db, actor, kb_id, stored["doc_id"])
         doc = self.doc_repo.get_document(stored["doc_id"])
         if doc and doc.get("active_ready_version"):
             stored["active_ready_version_id"] = doc["active_ready_version"][
@@ -443,6 +447,7 @@ class DocumentService:
         )
 
         result = self._execute_ingestion(
+            actor=actor,
             version_id=version_id,
             doc_id=doc_id,
             kb_id=kb_id,
@@ -657,6 +662,7 @@ class DocumentService:
             overrides["policy_code"] = doc["policy_code"]
 
         result = self._execute_ingestion(
+            actor=actor,
             version_id=version_id,
             doc_id=doc_id,
             kb_id=kb_id,
@@ -776,6 +782,7 @@ class DocumentService:
             version_label=overrides.get("version_label"),
         )
         result = self._execute_ingestion(
+            actor=actor,
             version_id=version_id,
             doc_id=existing["doc_id"],
             kb_id=kb_id,
@@ -992,6 +999,7 @@ class DocumentService:
             user=actor, kb_id=doc["kb_id"], require_manager=True
         )
         updated = self.doc_repo.update_document_tags(doc_id=doc_id, tags=tags)
+        after_document(self.doc_repo.db, actor, doc["kb_id"], doc_id)
         self.audit_repo.record(
             actor_user_id=actor.user_id,
             action="document.update_tags",

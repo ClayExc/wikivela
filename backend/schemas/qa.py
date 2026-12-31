@@ -63,6 +63,10 @@ class ChecklistItemView(BaseModel):
 
 
 class RetrievalCandidateTrace(BaseModel):
+    doc_id: str | None = None
+    version_id: str | None = None
+    section_path: str | None = None
+    excerpt: str | None = None
     chunk_id: str
     doc_title: str
     policy_code: str
@@ -77,6 +81,8 @@ class RetrievalCandidateTrace(BaseModel):
 
 
 class RetrievalTraceView(BaseModel):
+    degradation: str | None = None
+    token_cache_hits: int = 0
     followup_source: str | None = None
     retrieval_mode: str
     embedding_backend: str

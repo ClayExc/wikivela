@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
+import argparse
 
 from backend.core.config import Settings
 from backend.core.deps import build_container
@@ -18,12 +19,17 @@ def scores(ranking: list[str], expected: set[str], k: int = 5) -> tuple[float, f
     return float(first == 1), len(expected.intersection(top)) / len(expected), 1 / first if first else 0.0
 
 
-def evaluate(dataset: dict) -> dict:
+def evaluate(dataset: dict, *, local_model: Path | None = None) -> dict:
     documents, questions = dataset["documents"], dataset["questions"]
     if not questions or not documents:
         raise ValueError("资料和问题不能为空")
     with TemporaryDirectory(prefix="wikivela-eval-") as tmp:
-        cfg = Settings(_env_file=None, data_dir=tmp, embedding_backend="ngram_cosine",
+        if local_model and not local_model.is_dir():
+            raise ValueError("请指定已安装的本地模型目录")
+        dense = "neural" if local_model else "ngram"
+        cfg = Settings(_env_file=None, data_dir=tmp,
+                       embedding_backend="sentence_transformers" if local_model else "ngram_cosine",
+                       embedding_model=str(local_model.resolve()) if local_model else "ngram",
                        llm_api_key="", final_top_k=5, retrieve_top_k=12,
                        sparse_weight=1.2, dense_weight=1, rrf_k=60, max_chunks_per_doc=3)
         app = build_container(cfg)
@@ -52,7 +58,9 @@ def evaluate(dataset: dict) -> dict:
                 raise ValueError(f"问题或来源无效 {question}")
             trace = app.retriever.retrieve(query=question, scoped_chunks=chunks)
             ranks = {"hybrid": trace.selected}
-            for method, field in [("bm25", "bm25_rank"), ("ngram", "dense_rank")]:
+            if trace.degradation:
+                raise RuntimeError(trace.degradation)
+            for method, field in [("bm25", "bm25_rank"), (dense, "dense_rank")]:
                 hits = [r for r in trace.candidates if getattr(r, field) is not None]
                 ranks[method] = sorted(hits, key=lambda r: getattr(r, field))
             order = {key: list(dict.fromkeys(names[r.chunk.version_id] for r in hits))[:5]
@@ -60,7 +68,7 @@ def evaluate(dataset: dict) -> dict:
             results.append({"query": question, "expected": labels, "ranking": order})
 
         summary = {}
-        for method in ("bm25", "ngram", "hybrid"):
+        for method in ("bm25", dense, "hybrid"):
             rows = [scores(r["ranking"][method], set(r["expected"])) for r in results]
             summary[method] = dict(zip(("hit@1", "recall@5", "mrr@5"),
                                        (round(sum(col) / len(rows), 4) for col in zip(*rows))))
@@ -69,5 +77,9 @@ def evaluate(dataset: dict) -> dict:
 
 
 if __name__ == "__main__":
-    path = Path(__file__).resolve().parents[1] / "samples" / "retrieval.json"
-    print(json.dumps(evaluate(json.loads(path.read_text(encoding="utf-8-sig"))), ensure_ascii=False, indent=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dataset", type=Path, default=Path(__file__).resolve().parents[1] / "samples" / "retrieval.json")
+    parser.add_argument("--local-model", type=Path)
+    args = parser.parse_args()
+    dataset = json.loads(args.dataset.read_text(encoding="utf-8-sig"))
+    print(json.dumps(evaluate(dataset, local_model=args.local_model), ensure_ascii=False, indent=2))

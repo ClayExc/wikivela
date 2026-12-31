@@ -17,6 +17,7 @@ from backend.services.auth_service import AuthService
 from backend.services.document_service import DocumentService
 from backend.services.qa_service import QAService
 from backend.services.space_service import SpaceService
+from backend.services.model_settings import ModelSettingsService
 from backend.storage.audit_repo import AuditRepository
 from backend.storage.auth_repo import AuthRepository, UserRecord
 from backend.storage.db import Database
@@ -37,6 +38,7 @@ class AppContainer:
     embedder: EmbeddingProvider
     retriever: HybridRetriever
     llm_client: OpenAICompatibleLLMClient
+    model_settings: ModelSettingsService
     auth_service: AuthService
     space_service: SpaceService
     document_service: DocumentService
@@ -58,6 +60,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
     embedder = build_embedder(cfg)
     retriever = HybridRetriever(cfg, embedder)
     llm_client = OpenAICompatibleLLMClient(cfg)
+    model_settings = ModelSettingsService(cfg, db, llm_client, embedder)
 
     auth_service = AuthService(
         settings=cfg, auth_repo=auth_repo, audit_repo=audit_repo
@@ -84,6 +87,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         llm_client=llm_client,
     )
     return AppContainer(
+        model_settings=model_settings,
         settings=cfg,
         db=db,
         auth_repo=auth_repo,

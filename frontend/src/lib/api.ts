@@ -1,4 +1,8 @@
 import type {
+  WikiOrganization,
+  WikiDraftInput, WikiGenerateInput, WikiGeneratedDraft, WikiPageDetail, WikiPageSummary,
+  WikiPublishInput, WikiRevisionItem, WikiImpactReport,
+  ChunkPage, Inspection, ModelDraft, ModelProbe, ModelProvider, ModelSettings,
   AuditRecord,
   BatchUploadResponse,
   BootstrapStatus,
@@ -54,7 +58,7 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
-async function requestJson<T>(
+export async function requestJson<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
@@ -100,6 +104,38 @@ async function requestJson<T>(
 }
 
 export const api = {
+  organizeWiki: (kbId: string, options: {apply?: boolean; enabled?: boolean; mode?: "tags" | "semantic"; preview_id?: string} = {}) =>
+    requestJson<WikiOrganization>(`/api/v1/wiki/spaces/${encodeURIComponent(kbId)}/organize`,
+      { method: "POST", body: JSON.stringify(options) }),
+  listWikiPages: (kbId: string, opts?: { q?: string; status?: string }) =>
+    requestJson<WikiPageSummary[]>(`/api/v1/wiki/spaces/${encodeURIComponent(kbId)}?${new URLSearchParams(opts)}`),
+  getWikiPage: (id: string) => requestJson<WikiPageDetail>(`/api/v1/wiki/pages/${encodeURIComponent(id)}`),
+  saveWikiDraft: (input: WikiDraftInput) =>
+    requestJson<WikiPageDetail>("/api/v1/wiki/drafts", {method:"POST",body:JSON.stringify(input)}),
+  publishWikiPage: (id: string, input: WikiPublishInput) =>
+    requestJson<WikiPageDetail>(`/api/v1/wiki/pages/${encodeURIComponent(id)}/publish`, {method:"POST",body:JSON.stringify(input)}),
+  listWikiRevisions: (id: string) =>
+    requestJson<WikiRevisionItem[]>(`/api/v1/wiki/pages/${encodeURIComponent(id)}/revisions`),
+  restoreWikiDraft: (id: string, targetRevision: number, baseRevision: number) =>
+    requestJson<WikiPageDetail>(`/api/v1/wiki/pages/${encodeURIComponent(id)}/restore`, {
+      method:"POST",body:JSON.stringify({target_revision:targetRevision,base_revision:baseRevision})}),
+  getWikiImpact: (kbId: string) =>
+    requestJson<WikiImpactReport>(`/api/v1/wiki/spaces/${encodeURIComponent(kbId)}/impact`),
+  generateWikiDraft: (input: WikiGenerateInput, signal?: AbortSignal) =>
+    requestJson<WikiGeneratedDraft>("/api/v1/wiki/generate", {method:"POST",body:JSON.stringify(input),signal}),
+  getModelSettings: () => requestJson<ModelSettings>("/api/v1/models/settings"),
+  listModelProviders: () => requestJson<ModelProvider[]>("/api/v1/models/providers"),
+  testModel: (draft: ModelDraft) => requestJson<ModelProbe>("/api/v1/models/test",
+    { method: "POST", body: JSON.stringify(draft) }),
+  activateModel: (draft: ModelDraft & { test_id: string }) => requestJson<ModelSettings>(
+    "/api/v1/models/activate", { method: "POST", body: JSON.stringify(draft) }),
+  restoreModel: (revision: number) => requestJson<ModelSettings>("/api/v1/models/restore",
+    { method: "POST", body: JSON.stringify({ revision }) }),
+  listDocumentChunks: (versionId: string, cursor = 0) => requestJson<ChunkPage>(
+    `/api/v1/versions/${encodeURIComponent(versionId)}/chunks?cursor=${cursor}`),
+  inspectRetrieval: (query: string, kbIds: string[], documentIds?: string[], applyDate?: string | null) =>
+    requestJson<Inspection>("/api/v1/retrieval/inspect", { method: "POST",
+      body: JSON.stringify({query, kb_ids: kbIds, document_ids: documentIds, apply_date: applyDate}) }),
   health: () => requestJson<HealthInfo>("/health"),
 
   bootstrapStatus: () => requestJson<BootstrapStatus>("/api/v1/auth/bootstrap-status"),

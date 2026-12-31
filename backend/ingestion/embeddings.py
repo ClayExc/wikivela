@@ -27,6 +27,16 @@ class EmbeddingProvider(Protocol):
     def embed_query(self, query: str) -> np.ndarray: ...
 
 
+def encoder_id(embedder: EmbeddingProvider) -> str:
+    """标记向量空间，不记录服务地址、密钥或凭据。"""
+    if isinstance(embedder, NgramCosineEmbedder):
+        return f"ngram_cosine:v1:{embedder.dim}"
+    name = getattr(embedder, "model_name", None) or getattr(embedder, "model", "")
+    endpoint = getattr(embedder, "base_url", "")
+    signature = hashlib.sha256(f"{endpoint}\n{name}".encode()).hexdigest()[:24]
+    return f"{embedder.backend_name}:v1:{signature}"
+
+
 class NgramCosineEmbedder:
     """基于字符 2/3-gram 与 jieba 词元的 L2 归一化特征哈希向量。
 

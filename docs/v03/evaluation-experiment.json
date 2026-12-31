@@ -1,0 +1,1653 @@
+{
+  "sha256": "7944f91097d4d6f4026b7fa80680d5233be98ab0deae334a3ef4e3bf21b63604",
+  "summary": {
+    "dev": {
+      "answerable": 42,
+      "unsupported": 13,
+      "correct_refusals": 10,
+      "incorrect_refusals": 6,
+      "hit@1": 0.8571,
+      "recall@5": 0.9286,
+      "mrr@5": 0.8798
+    },
+    "holdout": {
+      "answerable": 24,
+      "unsupported": 7,
+      "correct_refusals": 5,
+      "incorrect_refusals": 9,
+      "hit@1": 0.7083,
+      "recall@5": 0.7083,
+      "mrr@5": 0.7083
+    }
+  },
+  "results": [
+    {
+      "query": "项目移交清单包含哪些内容？",
+      "expected": [
+        "S01"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S01",
+        "S06",
+        "S07",
+        "S10",
+        "S19"
+      ],
+      "citations": [
+        "S01",
+        "S06",
+        "S07",
+        "S10",
+        "S19"
+      ]
+    },
+    {
+      "query": "谁负责把交接记录存档？",
+      "expected": [
+        "S01"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S03",
+        "S01",
+        "S14",
+        "S12",
+        "S19"
+      ],
+      "citations": [
+        "S03",
+        "S01",
+        "S14",
+        "S12",
+        "S19"
+      ]
+    },
+    {
+      "query": "换人跟进时怎么记录未完成的工作？",
+      "expected": [
+        "S01"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S01",
+        "S14",
+        "S06",
+        "S03",
+        "S12"
+      ],
+      "citations": [
+        "S01",
+        "S14",
+        "S06",
+        "S03",
+        "S12"
+      ]
+    },
+    {
+      "query": "移交后奖金怎么算？",
+      "expected": [],
+      "split": "dev",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S01",
+        "S13",
+        "S11",
+        "S09",
+        "S06"
+      ],
+      "citations": []
+    },
+    {
+      "query": "值班表什么时候发布？",
+      "expected": [
+        "S02"
+      ],
+      "split": "holdout",
+      "status": "answered",
+      "ranking": [
+        "S02",
+        "S14",
+        "S09",
+        "S04"
+      ],
+      "citations": [
+        "S02",
+        "S14",
+        "S09",
+        "S04"
+      ]
+    },
+    {
+      "query": "临时换班由谁更新日历？",
+      "expected": [
+        "S02"
+      ],
+      "split": "holdout",
+      "status": "answered",
+      "ranking": [
+        "S02",
+        "S05",
+        "S01",
+        "S03",
+        "S17"
+      ],
+      "citations": [
+        "S02",
+        "S05",
+        "S01",
+        "S03",
+        "S17"
+      ]
+    },
+    {
+      "query": "当班的人突然有事要和别人调班怎么办？",
+      "expected": [
+        "S02"
+      ],
+      "split": "holdout",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S06",
+        "S01",
+        "S05",
+        "S04",
+        "S15"
+      ],
+      "citations": []
+    },
+    {
+      "query": "值班夜宵在哪里领取？",
+      "expected": [],
+      "split": "holdout",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S02",
+        "S03",
+        "S12",
+        "S04",
+        "S13"
+      ],
+      "citations": []
+    },
+    {
+      "query": "会议纪要分几栏？",
+      "expected": [
+        "S03"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S03",
+        "S01",
+        "S14",
+        "S17",
+        "S19"
+      ],
+      "citations": [
+        "S03",
+        "S01",
+        "S14",
+        "S17",
+        "S19"
+      ]
+    },
+    {
+      "query": "会后纪要最迟何时发出？",
+      "expected": [
+        "S03"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S03",
+        "S15",
+        "S20",
+        "S16"
+      ],
+      "citations": [
+        "S03",
+        "S15",
+        "S20",
+        "S16"
+      ]
+    },
+    {
+      "query": "谁负责把讨论结果发给到场同事？",
+      "expected": [
+        "S03"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S03",
+        "S15",
+        "S06",
+        "S16",
+        "S05"
+      ],
+      "citations": [
+        "S03",
+        "S15",
+        "S06",
+        "S16",
+        "S05"
+      ]
+    },
+    {
+      "query": "会议室最大能坐多少人？",
+      "expected": [],
+      "split": "dev",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S01",
+        "S05",
+        "S07",
+        "S14",
+        "S16"
+      ],
+      "citations": []
+    },
+    {
+      "query": "资料归档包如何命名？",
+      "expected": [
+        "S04"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S04",
+        "S01",
+        "S06",
+        "S10",
+        "S18"
+      ],
+      "citations": [
+        "S04",
+        "S01",
+        "S06",
+        "S10",
+        "S18"
+      ]
+    },
+    {
+      "query": "原始素材允许修改吗？",
+      "expected": [
+        "S04"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S04",
+        "S18"
+      ],
+      "citations": [
+        "S04",
+        "S18"
+      ]
+    },
+    {
+      "query": "最终发布的文件和可编辑文件放一起吗？",
+      "expected": [
+        "S04"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S04",
+        "S07",
+        "S09",
+        "S02",
+        "S14"
+      ],
+      "citations": [
+        "S04",
+        "S07",
+        "S09",
+        "S02",
+        "S14"
+      ]
+    },
+    {
+      "query": "归档服务器的磁盘容量是多少？",
+      "expected": [],
+      "split": "dev",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S04",
+        "S01",
+        "S06",
+        "S08",
+        "S14"
+      ],
+      "citations": []
+    },
+    {
+      "query": "访客由谁登记？",
+      "expected": [
+        "S05"
+      ],
+      "split": "holdout",
+      "status": "answered",
+      "ranking": [
+        "S05",
+        "S02",
+        "S01",
+        "S03",
+        "S20"
+      ],
+      "citations": [
+        "S05",
+        "S02",
+        "S01",
+        "S03",
+        "S20"
+      ]
+    },
+    {
+      "query": "临时卡归还给谁？",
+      "expected": [
+        "S05"
+      ],
+      "split": "holdout",
+      "status": "answered",
+      "ranking": [
+        "S05",
+        "S02",
+        "S19",
+        "S03",
+        "S12"
+      ],
+      "citations": [
+        "S05",
+        "S02",
+        "S19",
+        "S03",
+        "S12"
+      ]
+    },
+    {
+      "query": "来访的人到前台要出示什么？",
+      "expected": [
+        "S05"
+      ],
+      "split": "holdout",
+      "status": "answered",
+      "ranking": [
+        "S05",
+        "S06",
+        "S01",
+        "S15",
+        "S18"
+      ],
+      "citations": [
+        "S05",
+        "S06",
+        "S01",
+        "S15",
+        "S18"
+      ]
+    },
+    {
+      "query": "访客停车免费时间有多长？",
+      "expected": [],
+      "split": "holdout",
+      "status": "answered",
+      "ranking": [
+        "S05",
+        "S01",
+        "S09",
+        "S04"
+      ],
+      "citations": [
+        "S05",
+        "S01",
+        "S09",
+        "S04"
+      ]
+    },
+    {
+      "query": "图标设计网格是多少像素？",
+      "expected": [
+        "S06"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S06",
+        "S17",
+        "S02",
+        "S07"
+      ],
+      "citations": [
+        "S06",
+        "S17",
+        "S02",
+        "S07"
+      ]
+    },
+    {
+      "query": "导出的 SVG 保留什么？",
+      "expected": [
+        "S06"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S06",
+        "S13",
+        "S04",
+        "S08",
+        "S18"
+      ],
+      "citations": [
+        "S06",
+        "S13",
+        "S04",
+        "S08",
+        "S18"
+      ]
+    },
+    {
+      "query": "设计交付包为什么还要准备暗色预览？",
+      "expected": [
+        "S06"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S06",
+        "S04",
+        "S11",
+        "S13",
+        "S02"
+      ],
+      "citations": [
+        "S06",
+        "S04",
+        "S11",
+        "S13",
+        "S02"
+      ]
+    },
+    {
+      "query": "品牌指定的英文字体叫什么？",
+      "expected": [],
+      "split": "dev",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S06",
+        "S09",
+        "S17",
+        "S08",
+        "S05"
+      ],
+      "citations": []
+    },
+    {
+      "query": "冲印照片采用什么色彩空间？",
+      "expected": [
+        "S07"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S07",
+        "S06",
+        "S11",
+        "S09",
+        "S10"
+      ],
+      "citations": [
+        "S07",
+        "S06",
+        "S11",
+        "S09",
+        "S10"
+      ]
+    },
+    {
+      "query": "门店先输出什么？",
+      "expected": [
+        "S07"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S07",
+        "S19",
+        "S04"
+      ],
+      "citations": [
+        "S07",
+        "S19",
+        "S04"
+      ]
+    },
+    {
+      "query": "相片洗印前要怎么调整长宽比？",
+      "expected": [
+        "S07"
+      ],
+      "split": "dev",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S14",
+        "S18",
+        "S02"
+      ],
+      "citations": []
+    },
+    {
+      "query": "冲印店周日几点打烊？",
+      "expected": [],
+      "split": "dev",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S15",
+        "S17",
+        "S05",
+        "S10",
+        "S11"
+      ],
+      "citations": []
+    },
+    {
+      "query": "字幕每行最多几个汉字？",
+      "expected": [
+        "S08"
+      ],
+      "split": "holdout",
+      "status": "answered",
+      "ranking": [
+        "S08",
+        "S04",
+        "S09",
+        "S14",
+        "S13"
+      ],
+      "citations": [
+        "S08",
+        "S04",
+        "S09",
+        "S14",
+        "S13"
+      ]
+    },
+    {
+      "query": "时间码从何时开始？",
+      "expected": [
+        "S08"
+      ],
+      "split": "holdout",
+      "status": "answered",
+      "ranking": [
+        "S08",
+        "S10",
+        "S01",
+        "S11"
+      ],
+      "citations": [
+        "S08",
+        "S10",
+        "S01",
+        "S11"
+      ]
+    },
+    {
+      "query": "如何检查台词跟声音是否同步？",
+      "expected": [
+        "S08"
+      ],
+      "split": "holdout",
+      "status": "answered",
+      "ranking": [
+        "S09",
+        "S06",
+        "S03",
+        "S02",
+        "S15"
+      ],
+      "citations": [
+        "S09",
+        "S06",
+        "S03",
+        "S02",
+        "S15"
+      ]
+    },
+    {
+      "query": "字幕翻译每分钟收费多少？",
+      "expected": [],
+      "split": "holdout",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S08",
+        "S13",
+        "S01",
+        "S06"
+      ],
+      "citations": []
+    },
+    {
+      "query": "发布视频前如何检查声道？",
+      "expected": [
+        "S09"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S09",
+        "S14",
+        "S06",
+        "S02",
+        "S07"
+      ],
+      "citations": [
+        "S09",
+        "S14",
+        "S06",
+        "S02",
+        "S07"
+      ]
+    },
+    {
+      "query": "封面应该横版还是竖版？",
+      "expected": [
+        "S09"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S09",
+        "S04",
+        "S17"
+      ],
+      "citations": [
+        "S09",
+        "S04",
+        "S17"
+      ]
+    },
+    {
+      "query": "视频上传后还要填哪些信息？",
+      "expected": [
+        "S09"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S09",
+        "S13",
+        "S01",
+        "S11",
+        "S04"
+      ],
+      "citations": [
+        "S09",
+        "S13",
+        "S01",
+        "S11",
+        "S04"
+      ]
+    },
+    {
+      "query": "视频允许的最大文件是多少？",
+      "expected": [],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S09",
+        "S07",
+        "S06",
+        "S16",
+        "S14"
+      ],
+      "citations": [
+        "S09",
+        "S07",
+        "S06",
+        "S16",
+        "S14"
+      ]
+    },
+    {
+      "query": "装订边预留多少毫米？",
+      "expected": [
+        "S10"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S10",
+        "S07",
+        "S14",
+        "S09",
+        "S08"
+      ],
+      "citations": [
+        "S10",
+        "S07",
+        "S14",
+        "S09",
+        "S08"
+      ]
+    },
+    {
+      "query": "双面印刷的翻页方式是什么？",
+      "expected": [
+        "S10"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S10",
+        "S06",
+        "S01",
+        "S04",
+        "S12"
+      ],
+      "citations": [
+        "S10",
+        "S06",
+        "S01",
+        "S04",
+        "S12"
+      ]
+    },
+    {
+      "query": "最后一张封底要不要写页数？",
+      "expected": [
+        "S10"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S10",
+        "S03",
+        "S12",
+        "S06",
+        "S11"
+      ],
+      "citations": [
+        "S10",
+        "S03",
+        "S12",
+        "S06",
+        "S11"
+      ]
+    },
+    {
+      "query": "装订机使用几号订书钉？",
+      "expected": [],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S15",
+        "S10",
+        "S18",
+        "S07"
+      ],
+      "citations": [
+        "S15",
+        "S10",
+        "S18",
+        "S07"
+      ]
+    },
+    {
+      "query": "采集器配网时指示灯怎样闪？",
+      "expected": [
+        "S11"
+      ],
+      "split": "holdout",
+      "status": "answered",
+      "ranking": [
+        "S11",
+        "S13",
+        "S08",
+        "S14",
+        "S05"
+      ],
+      "citations": [
+        "S11",
+        "S13",
+        "S08",
+        "S14",
+        "S05"
+      ]
+    },
+    {
+      "query": "支持哪个无线频段？",
+      "expected": [
+        "S11"
+      ],
+      "split": "holdout",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S16",
+        "S18",
+        "S19",
+        "S10",
+        "S13"
+      ],
+      "citations": []
+    },
+    {
+      "query": "怎么知道设备已经连上无线网？",
+      "expected": [
+        "S11"
+      ],
+      "split": "holdout",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S14",
+        "S15",
+        "S18",
+        "S13",
+        "S17"
+      ],
+      "citations": []
+    },
+    {
+      "query": "采集器电池能持续几小时？",
+      "expected": [],
+      "split": "holdout",
+      "status": "answered",
+      "ranking": [
+        "S11",
+        "S14",
+        "S08",
+        "S13"
+      ],
+      "citations": [
+        "S11",
+        "S14",
+        "S08",
+        "S13"
+      ]
+    },
+    {
+      "query": "温控探头安装在哪里？",
+      "expected": [
+        "S12"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S12",
+        "S03",
+        "S06",
+        "S01",
+        "S15"
+      ],
+      "citations": [
+        "S12",
+        "S03",
+        "S06",
+        "S01",
+        "S15"
+      ]
+    },
+    {
+      "query": "探头多久校准一次？",
+      "expected": [
+        "S12"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S12",
+        "S13",
+        "S11",
+        "S14",
+        "S08"
+      ],
+      "citations": [
+        "S12",
+        "S13",
+        "S11",
+        "S14",
+        "S08"
+      ]
+    },
+    {
+      "query": "如何确认温度读数是否准确？",
+      "expected": [
+        "S12"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S09",
+        "S01",
+        "S02",
+        "S15",
+        "S12"
+      ],
+      "citations": [
+        "S09",
+        "S01",
+        "S02",
+        "S15",
+        "S12"
+      ]
+    },
+    {
+      "query": "温控探头的采购单价是多少？",
+      "expected": [],
+      "split": "dev",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S12",
+        "S06",
+        "S03",
+        "S09",
+        "S14"
+      ],
+      "citations": []
+    },
+    {
+      "query": "应用日志何时轮转？",
+      "expected": [
+        "S13"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S13",
+        "S05",
+        "S15"
+      ],
+      "citations": [
+        "S13",
+        "S05",
+        "S15"
+      ]
+    },
+    {
+      "query": "压缩日志保留多久？",
+      "expected": [
+        "S13"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S13",
+        "S04",
+        "S06",
+        "S08",
+        "S20"
+      ],
+      "citations": [
+        "S13",
+        "S04",
+        "S06",
+        "S08",
+        "S20"
+      ]
+    },
+    {
+      "query": "怎么查同一请求的所有记录？",
+      "expected": [
+        "S13"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S13",
+        "S12",
+        "S14",
+        "S06",
+        "S03"
+      ],
+      "citations": [
+        "S13",
+        "S12",
+        "S14",
+        "S06",
+        "S03"
+      ]
+    },
+    {
+      "query": "日志压缩用的是什么算法？",
+      "expected": [],
+      "split": "dev",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S13",
+        "S12",
+        "S06",
+        "S05",
+        "S09"
+      ],
+      "citations": []
+    },
+    {
+      "query": "发布前记录什么镜像信息？",
+      "expected": [
+        "S14"
+      ],
+      "split": "holdout",
+      "status": "answered",
+      "ranking": [
+        "S14",
+        "S09",
+        "S03",
+        "S04",
+        "S02"
+      ],
+      "citations": [
+        "S14",
+        "S09",
+        "S03",
+        "S04",
+        "S02"
+      ]
+    },
+    {
+      "query": "何时停止放量？",
+      "expected": [
+        "S14"
+      ],
+      "split": "holdout",
+      "status": "answered",
+      "ranking": [
+        "S14",
+        "S19",
+        "S07"
+      ],
+      "citations": [
+        "S14",
+        "S19",
+        "S07"
+      ]
+    },
+    {
+      "query": "上线后失败越来越多该切回哪个版本？",
+      "expected": [
+        "S14"
+      ],
+      "split": "holdout",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S13",
+        "S01",
+        "S11",
+        "S09",
+        "S12"
+      ],
+      "citations": []
+    },
+    {
+      "query": "发布回退的报警电话是什么？",
+      "expected": [],
+      "split": "holdout",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S14",
+        "S09",
+        "S04",
+        "S02",
+        "S06"
+      ],
+      "citations": []
+    },
+    {
+      "query": "字段名称采用什么格式？",
+      "expected": [
+        "S15"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S15",
+        "S06",
+        "S10"
+      ],
+      "citations": [
+        "S15",
+        "S06",
+        "S10"
+      ]
+    },
+    {
+      "query": "新增字段的说明包含哪些项目？",
+      "expected": [
+        "S15"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S15",
+        "S06",
+        "S20",
+        "S08"
+      ],
+      "citations": [
+        "S15",
+        "S06",
+        "S20",
+        "S08"
+      ]
+    },
+    {
+      "query": "缺失值代表什么需要写进数据字典吗？",
+      "expected": [
+        "S15"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S15",
+        "S08",
+        "S03",
+        "S09",
+        "S13"
+      ],
+      "citations": [
+        "S15",
+        "S08",
+        "S03",
+        "S09",
+        "S13"
+      ]
+    },
+    {
+      "query": "数据仓库采用哪个数据库品牌？",
+      "expected": [],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S06",
+        "S04",
+        "S01",
+        "S09"
+      ],
+      "citations": [
+        "S06",
+        "S04",
+        "S01",
+        "S09"
+      ]
+    },
+    {
+      "query": "Which tray holds labels?",
+      "expected": [
+        "S16"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S16",
+        "S19",
+        "S20",
+        "S03",
+        "S17"
+      ],
+      "citations": [
+        "S16",
+        "S19",
+        "S20",
+        "S03",
+        "S17"
+      ]
+    },
+    {
+      "query": "Which printer profile should I select?",
+      "expected": [
+        "S16"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S16",
+        "S19",
+        "S20",
+        "S18",
+        "S17"
+      ],
+      "citations": [
+        "S16",
+        "S19",
+        "S20",
+        "S18",
+        "S17"
+      ]
+    },
+    {
+      "query": "标签纸放入打印机时哪面朝下？",
+      "expected": [
+        "S16"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S14",
+        "S06",
+        "S09",
+        "S13",
+        "S08"
+      ],
+      "citations": [
+        "S14",
+        "S06",
+        "S09",
+        "S13",
+        "S08"
+      ]
+    },
+    {
+      "query": "What is the price of printer ink?",
+      "expected": [],
+      "split": "dev",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S16",
+        "S20",
+        "S17",
+        "S18",
+        "S19"
+      ],
+      "citations": []
+    },
+    {
+      "query": "Where should batteries be stored?",
+      "expected": [
+        "S17"
+      ],
+      "split": "holdout",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S17",
+        "S20",
+        "S19",
+        "S18",
+        "S16"
+      ],
+      "citations": []
+    },
+    {
+      "query": "When to inspect battery terminals?",
+      "expected": [
+        "S17"
+      ],
+      "split": "holdout",
+      "status": "answered",
+      "ranking": [
+        "S17",
+        "S16",
+        "S19",
+        "S20",
+        "S18"
+      ],
+      "citations": [
+        "S17",
+        "S16",
+        "S19",
+        "S20",
+        "S18"
+      ]
+    },
+    {
+      "query": "电池长期存放前充多少电？",
+      "expected": [
+        "S17"
+      ],
+      "split": "holdout",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S07",
+        "S10"
+      ],
+      "citations": []
+    },
+    {
+      "query": "How long is the battery warranty?",
+      "expected": [],
+      "split": "holdout",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S17",
+        "S20",
+        "S16",
+        "S18",
+        "S19"
+      ],
+      "citations": []
+    },
+    {
+      "query": "Which day does the archive run?",
+      "expected": [
+        "S18"
+      ],
+      "split": "dev",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S18",
+        "S20",
+        "S16",
+        "S19",
+        "S17"
+      ],
+      "citations": []
+    },
+    {
+      "query": "How many backup copies are kept?",
+      "expected": [
+        "S18"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S18",
+        "S09",
+        "S20",
+        "S16",
+        "S07"
+      ],
+      "citations": [
+        "S18",
+        "S09",
+        "S20",
+        "S16",
+        "S07"
+      ]
+    },
+    {
+      "query": "备份副本是否应该分开保存？",
+      "expected": [
+        "S18"
+      ],
+      "split": "dev",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S15",
+        "S16",
+        "S20",
+        "S18",
+        "S06"
+      ],
+      "citations": []
+    },
+    {
+      "query": "Which encryption vendor supplies the archive?",
+      "expected": [],
+      "split": "dev",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S18",
+        "S20",
+        "S16",
+        "S17",
+        "S19"
+      ],
+      "citations": []
+    },
+    {
+      "query": "What cleans the lens first?",
+      "expected": [
+        "S19"
+      ],
+      "split": "dev",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S19",
+        "S16",
+        "S20",
+        "S18",
+        "S17"
+      ],
+      "citations": []
+    },
+    {
+      "query": "What detergents are prohibited?",
+      "expected": [
+        "S19"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S19",
+        "S17",
+        "S20",
+        "S16",
+        "S18"
+      ],
+      "citations": [
+        "S19",
+        "S17",
+        "S20",
+        "S16",
+        "S18"
+      ]
+    },
+    {
+      "query": "镜头除尘后用什么材料擦拭？",
+      "expected": [
+        "S19"
+      ],
+      "split": "dev",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S12",
+        "S13",
+        "S01",
+        "S11",
+        "S09"
+      ],
+      "citations": []
+    },
+    {
+      "query": "What is the camera model number?",
+      "expected": [],
+      "split": "dev",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S19",
+        "S20",
+        "S16",
+        "S18",
+        "S17"
+      ],
+      "citations": []
+    },
+    {
+      "query": "Which network device restarts first?",
+      "expected": [
+        "S20"
+      ],
+      "split": "holdout",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S20",
+        "S17",
+        "S19",
+        "S14",
+        "S03"
+      ],
+      "citations": []
+    },
+    {
+      "query": "Which indicator means ready to reconnect?",
+      "expected": [
+        "S20"
+      ],
+      "split": "holdout",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S20",
+        "S18",
+        "S17",
+        "S07",
+        "S19"
+      ],
+      "citations": []
+    },
+    {
+      "query": "网络恢复时路由器和调制解调器先重启哪个？",
+      "expected": [
+        "S20"
+      ],
+      "split": "holdout",
+      "status": "answered",
+      "ranking": [
+        "S14",
+        "S11",
+        "S13",
+        "S05",
+        "S04"
+      ],
+      "citations": [
+        "S14",
+        "S11",
+        "S13",
+        "S05",
+        "S04"
+      ]
+    },
+    {
+      "query": "What is the wireless password?",
+      "expected": [],
+      "split": "holdout",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S20",
+        "S16",
+        "S19",
+        "S18",
+        "S17"
+      ],
+      "citations": []
+    },
+    {
+      "query": "会议和交接各由谁负责后续整理？",
+      "expected": [
+        "S01",
+        "S03"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S01",
+        "S03",
+        "S04",
+        "S15",
+        "S09"
+      ],
+      "citations": [
+        "S01",
+        "S03",
+        "S04",
+        "S15",
+        "S09"
+      ]
+    },
+    {
+      "query": "字幕和视频发布时怎样检查声音？",
+      "expected": [
+        "S08",
+        "S09"
+      ],
+      "split": "holdout",
+      "status": "answered",
+      "ranking": [
+        "S09",
+        "S14",
+        "S08",
+        "S02",
+        "S13"
+      ],
+      "citations": [
+        "S09",
+        "S14",
+        "S08",
+        "S02",
+        "S13"
+      ]
+    },
+    {
+      "query": "照片冲印和纸张装订前怎样处理尺寸？",
+      "expected": [
+        "S07",
+        "S10"
+      ],
+      "split": "dev",
+      "status": "answered",
+      "ranking": [
+        "S07",
+        "S10",
+        "S03",
+        "S14",
+        "S04"
+      ],
+      "citations": [
+        "S07",
+        "S10",
+        "S03",
+        "S14",
+        "S04"
+      ]
+    },
+    {
+      "query": "采集器配网与 Network recovery 完成时分别亮什么灯？",
+      "expected": [
+        "S11",
+        "S20"
+      ],
+      "split": "holdout",
+      "status": "answered",
+      "ranking": [
+        "S11",
+        "S20",
+        "S13",
+        "S08",
+        "S14"
+      ],
+      "citations": [
+        "S11",
+        "S20",
+        "S13",
+        "S08",
+        "S14"
+      ]
+    },
+    {
+      "query": "发布回退和日志排查分别需要什么标识？",
+      "expected": [
+        "S13",
+        "S14"
+      ],
+      "split": "holdout",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S13",
+        "S14",
+        "S04",
+        "S09",
+        "S02"
+      ],
+      "citations": []
+    },
+    {
+      "query": "Printer setup 和 Camera lens 分别有什么操作注意事项？",
+      "expected": [
+        "S16",
+        "S19"
+      ],
+      "split": "dev",
+      "status": "insufficient_evidence",
+      "ranking": [
+        "S19",
+        "S16",
+        "S15",
+        "S01",
+        "S03"
+      ],
+      "citations": []
+    }
+  ]
+}

@@ -220,6 +220,10 @@ export interface ChecklistItemView {
 }
 
 export interface RetrievalCandidateTrace {
+  doc_id?: string;
+  version_id?: string;
+  section_path?: string;
+  excerpt?: string;
   chunk_id: string;
   doc_title: string;
   policy_code: string;
@@ -234,6 +238,8 @@ export interface RetrievalCandidateTrace {
 }
 
 export interface RetrievalTraceView {
+  degradation?: string | null;
+  token_cache_hits?: number;
   followup_source?: string | null;
   retrieval_mode: string;
   embedding_backend: string;
@@ -390,4 +396,190 @@ export interface AuditRecord {
   outcome: string;
   detail: Record<string, unknown>;
   created_at: string;
+}
+
+/** v0.3 共享契约。网页只选择服务端允许的地址和凭据，不接收或回显密钥。 */
+export interface ModelProvider {
+  provider: string;
+  base_url: string;
+  has_key: boolean;
+  available: boolean;
+}
+export interface ModelSettings {
+  revision: number;
+  provider: string;
+  model: string;
+  base_url: string;
+  configured: boolean;
+  has_key: boolean;
+  source: "environment" | "workspace";
+  can_restore: boolean;
+  embedding_backend: string;
+  embedding_model: string;
+  embedding_remote: boolean;
+  incompatible_chunks: number;
+}
+export interface ModelDraft { provider: string; model: string; revision: number }
+export interface ModelProbe {
+  ok: boolean;
+  message: string;
+  latency_ms: number;
+  test_id: string | null;
+}
+export interface ChunkPage {
+  version_id: string;
+  index_status: string;
+  total: number;
+  next_cursor: number | null;
+  items: Array<{ chunk_id: string; chunk_index: number; section_path: string; location_label: string; excerpt: string }>;
+}
+export interface Inspection {
+  status: string;
+  query: string;
+  effective_query: string;
+  retrieval_trace: RetrievalTraceView | null;
+  citations: CitationItem[];
+  missing_topics: string[];
+  elapsed_ms: number;
+}
+export type WikiPageStatus = "draft" | "published" | "needs_review" | "blocked";
+
+export interface WikiSourceRef {
+  ref_index: number;
+  doc_id: string;
+  version_id: string;
+  chunk_id: string;
+  doc_title: string;
+  version_label: string;
+  location_label: string;
+  section_path: string;
+  excerpt: string;
+  status?: "ok" | "outdated" | "unavailable";
+}
+
+export interface WikiRelatedPage {
+  page_id: string;
+  title: string;
+  status?: WikiPageStatus;
+}
+
+export interface WikiOutdatedDoc {
+  doc_id: string;
+  doc_title: string;
+  old_version_label?: string | null;
+  new_version_label?: string | null;
+  reason?: string | null;
+}
+
+export interface WikiOrganization {
+  preview_id: string;
+  mode: "tags" | "semantic";
+  configured_mode: "tags" | "semantic";
+  enabled: boolean;
+  last_error: string | null;
+  items: Array<{
+    title: string;
+    action: "create" | "update" | "protected" | "unchanged";
+    page_id: string | null;
+    summary: string;
+    omitted: number;
+    sources: string[];
+    method: "tags" | "neural" | "lexical";
+  }>;
+}
+
+export interface WikiPageSummary {
+  page_id: string;
+  kb_id: string;
+  title: string;
+  summary: string;
+  status: WikiPageStatus;
+  revision: number;
+  published_revision: number | null;
+  has_draft: boolean;
+  source_count: number;
+  updated_at: string;
+  published_at: string | null;
+}
+
+export interface WikiPageDetail extends WikiPageSummary {
+  content: string;
+  source_refs: WikiSourceRef[];
+  related_pages: WikiRelatedPage[];
+  published_title?: string | null;
+  published_summary?: string | null;
+  published_content?: string | null;
+  published_source_refs?: WikiSourceRef[];
+  blocked_reason?: string | null;
+  outdated_docs?: WikiOutdatedDoc[];
+  generated_by_model?: boolean;
+}
+
+export interface WikiDraftInput {
+  page_id?: string | null;
+  kb_id: string;
+  title: string;
+  summary: string;
+  content: string;
+  base_revision: number;
+  source_refs: Array<{
+    ref_index: number;
+    doc_id: string;
+    version_id: string;
+    chunk_id: string;
+  }>;
+  related_page_ids: string[];
+  generated_by_model?: boolean;
+}
+
+export interface WikiPublishInput {
+  revision: number;
+  reviewed?: boolean;
+}
+
+export interface WikiRevisionItem {
+  revision: number;
+  status: "draft" | "published" | "blocked";
+  title: string;
+  summary: string;
+  content?: string | null;
+  source_count: number;
+  editor_name?: string | null;
+  created_at: string;
+  published_at?: string | null;
+  blocked_reason?: string | null;
+}
+
+export interface WikiImpactItem {
+  page_id: string;
+  title: string;
+  status: WikiPageStatus;
+  changed_docs: WikiOutdatedDoc[];
+}
+
+export interface WikiImpactReport {
+  kb_id: string;
+  affected_pages: WikiImpactItem[];
+}
+
+export interface WikiGenerateInput {
+  kb_id: string;
+  page_id?: string | null;
+  topic: string;
+  instruction?: string;
+  source_refs: Array<{
+    ref_index: number;
+    doc_id: string;
+    version_id: string;
+    chunk_id: string;
+  }>;
+}
+
+export interface WikiGeneratedDraft {
+  title: string;
+  summary: string;
+  content: string;
+  source_refs: WikiSourceRef[];
+  model_used?: string | null;
+  warnings?: string[];
 }

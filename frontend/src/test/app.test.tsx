@@ -4,11 +4,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AnswerRenderer } from "../components/AnswerRenderer";
 import { AppSidebar } from "../components/AppSidebar";
 import { ChatWorkspace } from "../components/ChatWorkspace";
+import { DocumentChunksDrawer } from "../components/DocumentChunksDrawer";
 import { LibrariesHome } from "../components/LibrariesHome";
 import { LibraryCard } from "../components/LibraryCard";
+import { LibraryDetail, type LibraryViewState } from "../components/LibraryDetail";
 import { LoginPage } from "../components/LoginPage";
+import { ModelSettingsPage } from "../components/ModelSettingsPage";
 import { ProvenanceDrawer } from "../components/ProvenanceDrawer";
 import { RecentDocumentsList } from "../components/RecentDocumentsList";
+import { RetrievalInspector } from "../components/RetrievalInspector";
 import { SaveAnswerModal } from "../components/SaveAnswerModal";
 import { DEFAULT_HOME_VIEW } from "../lib/workspaceVisuals";
 import type {
@@ -592,5 +596,504 @@ describe("WikiVela 工作台与首页导航单元测试（Mock Fetch / 夹具）
     expect(textarea.value).toBe("先切换备用通道 CH-B，再记录基线日志。");
     expect(screen.getByText(/空白项目库/)).toBeInTheDocument();
     expect(screen.getByText(/激光打印维护指南/)).toBeInTheDocument();
+  });
+
+  it("AppSidebar 仅对系统管理员展示「模型设置」入口，普通成员不可见", async () => {
+    const onOpenModels = vi.fn();
+    const { rerender } = render(
+      <AppSidebar
+        user={MOCK_USER}
+        activeView="libraries"
+        spacesCount={1}
+        sessions={[]}
+        activeSessionId={null}
+        collapsed={false}
+        mobileOpen={false}
+        onToggleCollapsed={vi.fn()}
+        onCloseMobile={vi.fn()}
+        onOpenSearch={vi.fn()}
+        onNewChat={vi.fn()}
+        onOpenLibraries={vi.fn()}
+        onOpenModels={onOpenModels}
+        onSelectSession={vi.fn()}
+        onDeleteSession={vi.fn()}
+        onLogout={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "模型设置" })).not.toBeInTheDocument();
+
+    rerender(
+      <AppSidebar
+        user={MOCK_ADMIN}
+        activeView="models"
+        spacesCount={1}
+        sessions={[]}
+        activeSessionId={null}
+        collapsed={false}
+        mobileOpen={false}
+        onToggleCollapsed={vi.fn()}
+        onCloseMobile={vi.fn()}
+        onOpenSearch={vi.fn()}
+        onNewChat={vi.fn()}
+        onOpenLibraries={vi.fn()}
+        onOpenModels={onOpenModels}
+        onSelectSession={vi.fn()}
+        onDeleteSession={vi.fn()}
+        onLogout={vi.fn()}
+      />,
+    );
+    const btn = screen.getByRole("button", { name: "模型设置" });
+    expect(btn).toHaveAttribute("aria-current", "page");
+    await userEvent.click(btn);
+    expect(onOpenModels).toHaveBeenCalledTimes(1);
+  });
+
+  it("ModelSettingsPage 普通成员不可访问且不发起配置请求；管理员支持试连、编辑作废、启用与恢复", async () => {
+    const memberFetch = vi.fn();
+    vi.stubGlobal("fetch", memberFetch);
+    const onBack = vi.fn();
+    const { unmount } = render(
+      <ModelSettingsPage
+        user={MOCK_USER}
+        onBackLibraries={onBack}
+        onSettingsChanged={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/仅系统管理员可管理模型设置/)).toBeInTheDocument();
+    expect(memberFetch).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: /返回知识库/ }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+    unmount();
+
+    const baseSettings = {
+      revision: 3,
+      provider: "deepseek",
+      model: "deepseek-chat",
+      base_url: "https://api.deepseek.com/v1",
+      configured: false,
+      has_key: true,
+      source: "environment" as const,
+      can_restore: true,
+      embedding_backend: "ngram_cosine",
+      embedding_model: "local-ngram",
+      embedding_remote: false,
+      incompatible_chunks: 4,
+    };
+    const providers = [
+      {
+        provider: "deepseek",
+        base_url: "https://api.deepseek.com/v1",
+        has_key: true,
+        available: true,
+      },
+      {
+        provider: "openai",
+        base_url: "https://api.openai.com/v1",
+        has_key: false,
+        available: false,
+      },
+    ];
+
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.endsWith("/api/v1/models/settings")) {
+        return { ok: true, json: async () => baseSettings };
+      }
+      if (url.endsWith("/api/v1/models/providers")) {
+        return { ok: true, json: async () => providers };
+      }
+      if (url.endsWith("/api/v1/models/test")) {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            message: "短问测试返回正常",
+            latency_ms: 412,
+            test_id: "probe_ok_1",
+          }),
+        };
+      }
+      if (url.endsWith("/api/v1/models/activate")) {
+        return {
+          ok: true,
+          json: async () => ({
+            ...baseSettings,
+            revision: 4,
+            model: "deepseek-reasoner",
+            configured: true,
+            source: "workspace",
+          }),
+        };
+      }
+      if (url.endsWith("/api/v1/models/restore")) {
+        return {
+          ok: true,
+          json: async () => ({
+            ...baseSettings,
+            revision: 5,
+            configured: false,
+            can_restore: false,
+          }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onSettingsChanged = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ModelSettingsPage
+        user={MOCK_ADMIN}
+        onBackLibraries={vi.fn()}
+        onSettingsChanged={onSettingsChanged}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/检测到 4 个已索引分块与当前向量编码器不兼容/)).toBeInTheDocument();
+    });
+
+    const activateBtn = screen.getByRole("button", { name: "启用配置" });
+    expect(activateBtn).toBeDisabled();
+
+    // 1) 试连通过 -> 启用按钮解锁
+    await userEvent.click(screen.getByRole("button", { name: "试连" }));
+    await waitFor(() => {
+      expect(screen.getByText(/试连通过 · 耗时 412 ms/)).toBeInTheDocument();
+    });
+    expect(activateBtn).toBeEnabled();
+
+    // 2) 编辑模型名称 -> 立即作废上次试连结果并重新禁用启用按钮
+    const modelInput = screen.getByLabelText("对话模型 ID");
+    await userEvent.clear(modelInput);
+    await userEvent.type(modelInput, "deepseek-reasoner");
+    expect(screen.queryByText(/试连通过 · 耗时/)).not.toBeInTheDocument();
+    expect(activateBtn).toBeDisabled();
+
+    // 3) 重新试连并启用
+    await userEvent.click(screen.getByRole("button", { name: "试连" }));
+    await waitFor(() => {
+      expect(activateBtn).toBeEnabled();
+    });
+    await userEvent.click(activateBtn);
+    await waitFor(() => {
+      expect(screen.getByText(/已启用新的对话模型配置/)).toBeInTheDocument();
+    });
+    expect(onSettingsChanged).toHaveBeenCalledTimes(1);
+
+    // 验证 activateModel 传入最新 revision 与 test_id
+    const activateCall = fetchMock.mock.calls.find(([u]) =>
+      String(u).endsWith("/api/v1/models/activate"),
+    );
+    expect(JSON.parse(String(activateCall?.[1]?.body))).toEqual({
+      provider: "deepseek",
+      model: "deepseek-reasoner",
+      revision: 3,
+      test_id: "probe_ok_1",
+    });
+
+    // 4) 点击恢复上次配置使用最新 revision=4
+    await userEvent.click(screen.getByRole("button", { name: "恢复上次配置" }));
+    await waitFor(() => {
+      expect(screen.getByText(/已恢复上一次有效配置/)).toBeInTheDocument();
+    });
+    const restoreCall = fetchMock.mock.calls.find(([u]) =>
+      String(u).endsWith("/api/v1/models/restore"),
+    );
+    expect(JSON.parse(String(restoreCall?.[1]?.body))).toEqual({ revision: 4 });
+  });
+
+  it("DocumentChunksDrawer 支持游标分页、打开原文并在失败版本时不展示空白分块", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          version_id: "ver_1",
+          index_status: "ready",
+          total: 2,
+          next_cursor: 1,
+          items: [
+            {
+              chunk_id: "chk_1",
+              chunk_index: 0,
+              section_path: "安装指南 > 第 1 页",
+              location_label: "第 1 页",
+              excerpt: "第一步检查电源指示灯。",
+            },
+          ],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          version_id: "ver_1",
+          index_status: "ready",
+          total: 2,
+          next_cursor: null,
+          items: [
+            {
+              chunk_id: "chk_2",
+              chunk_index: 1,
+              section_path: "安装指南 > 第 2 页",
+              location_label: "第 2 页",
+              excerpt: "第二步连接网络并自检。",
+            },
+          ],
+        }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const readyVer = {
+      version_id: "ver_1",
+      doc_id: "doc_1",
+      kb_id: "kb-ops",
+      policy_code: "DOC-001",
+      title: "安装指南",
+      category: "通用资料",
+      date_basis: "申请日",
+      version_label: "v1.0",
+      filename: "install.pdf",
+      file_format: "pdf",
+      file_size: 2048,
+      effective_from: null,
+      effective_to: null,
+      index_status: "ready" as const,
+      error_message: null,
+      chunk_count: 2,
+      rule_count: 0,
+      attempt_count: 1,
+      is_active: true,
+      location_unit: "page",
+      source_origin: "upload",
+      source_meta: {},
+      superseded_by: null,
+      tags: [],
+      has_explicit_policy_code: false,
+      summary: "",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+
+    const onOpenChunk = vi.fn();
+    const { rerender } = render(
+      <DocumentChunksDrawer
+        version={readyVer}
+        canManage={true}
+        onClose={vi.fn()}
+        onOpenChunk={onOpenChunk}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/第一步检查电源指示灯/)).toBeInTheDocument();
+    });
+    expect(screen.getByText("已显示 1 / 2 段")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "加载更多分块" }));
+    await waitFor(() => {
+      expect(screen.getByText(/第二步连接网络并自检/)).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("button", { name: "加载更多分块" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getAllByRole("button", { name: "查看原文" })[1]);
+    expect(onOpenChunk).toHaveBeenCalledWith("chk_2");
+
+    // 失败版本提示解析失败并提供重新解析，不调用分块分页接口
+    const onRetry = vi.fn();
+    rerender(
+      <DocumentChunksDrawer
+        version={{
+          ...readyVer,
+          version_id: "ver_fail",
+          index_status: "failed",
+          error_message: "扫描件未提取到有效文字",
+        }}
+        canManage={true}
+        onClose={vi.fn()}
+        onOpenChunk={onOpenChunk}
+        onRetryVersion={onRetry}
+      />,
+    );
+    expect(screen.getByText(/当前版本解析失败，尚未生成可用分块/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "重新解析" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("RetrievalInspector 不限定文档时省略 document_ids，展示降级提示、候选排名并可打开原文", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        status: "answered",
+        query: "定影组件怎么排查",
+        effective_query: "定影组件 排查",
+        elapsed_ms: 32,
+        missing_topics: [],
+        citations: [MOCK_CITATION],
+        retrieval_trace: {
+          degradation: "向量维度不匹配，本次自动降级为关键词召回",
+          token_cache_hits: 18,
+          retrieval_mode: "bm25_fallback",
+          embedding_backend: "ngram_cosine",
+          is_neural_embedding: false,
+          scoped_kb_ids: ["kb-ops"],
+          scoped_version_count: 2,
+          scoped_chunk_count: 18,
+          bm25_ms: 4.2,
+          dense_ms: 0,
+          total_ms: 4.5,
+          candidates: [
+            {
+              chunk_id: "chk_demo_1",
+              doc_title: "激光打印维护指南",
+              policy_code: "DOC-12345678",
+              version_label: "v1.0",
+              clause_code: "第 2 页",
+              section_path: "激光打印维护指南 > 第 2 页",
+              excerpt: "当面板出现 E-42 告警时，先重启定影组件。",
+              bm25_rank: 1,
+              bm25_score: 6.42,
+              dense_rank: null,
+              dense_score: null,
+              rrf_score: 0.016,
+              final_rank: 1,
+            },
+          ],
+        },
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onOpenChunk = vi.fn();
+    render(
+      <RetrievalInspector
+        space={MOCK_SPACES[0]}
+        manageableSpaces={MOCK_SPACES}
+        readyDocs={[]}
+        embeddingRemote={true}
+        state={{
+          query: "定影组件怎么排查",
+          kbIds: ["kb-ops"],
+          documentIds: [],
+          applyDate: "",
+        }}
+        onStateChange={vi.fn()}
+        onOpenChunk={onOpenChunk}
+        onGoToDocs={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/当前使用远程向量服务/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "运行检查" }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/向量维度不匹配，本次自动降级为关键词召回/)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/词元缓存命中：18/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "用原问题复测" })).toBeInTheDocument();
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(body.kb_ids).toEqual(["kb-ops"]);
+    expect("document_ids" in body).toBe(false);
+
+    await userEvent.click(screen.getAllByRole("button", { name: "查看原文" })[0]);
+    expect(onOpenChunk).toHaveBeenCalledWith("chk_demo_1");
+  });
+
+  it("LibraryDetail 仅对管理员显示检索检查，普通只读成员不可见检索检查与成员管理但可看分块", async () => {
+    const mockDoc = {
+      version_id: "ver_doc_1",
+      doc_id: "doc_1",
+      kb_id: "kb-ops",
+      policy_code: "DOC-001",
+      title: "运维值班手册",
+      category: "通用资料",
+      date_basis: "申请日",
+      version_label: "v1.0",
+      filename: "oncall.md",
+      file_format: "md",
+      file_size: 1024,
+      effective_from: null,
+      effective_to: null,
+      index_status: "ready" as const,
+      error_message: null,
+      chunk_count: 3,
+      rule_count: 0,
+      attempt_count: 1,
+      is_active: true,
+      location_unit: "line",
+      source_origin: "upload",
+      source_meta: {},
+      superseded_by: null,
+      tags: ["值班"],
+      has_explicit_policy_code: false,
+      summary: "",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (url: string) => {
+        if (url.includes("/documents?")) {
+          return { ok: true, json: async () => [mockDoc] };
+        }
+        if (url.includes("/tags")) {
+          return { ok: true, json: async () => [{ tag: "值班", count: 1 }] };
+        }
+        if (url.includes("/supported-formats")) {
+          return {
+            ok: true,
+            json: async () => [{ extension: "md", label: "Markdown", status: "supported", note: "" }],
+          };
+        }
+        return { ok: true, json: async () => [] };
+      }),
+    );
+
+    const baseViewState: LibraryViewState = {
+      subTab: "inspect",
+      filterQuery: "",
+      statusFilter: "all",
+      tagFilter: "",
+      sortBy: "updated_desc",
+      searchInput: "",
+    };
+
+    const readerSpace = { ...MOCK_SPACES[0], user_role: "reader" as const };
+    const { rerender } = render(
+      <LibraryDetail
+        user={MOCK_USER}
+        space={readerSpace}
+        manageableSpaces={[]}
+        viewState={baseViewState}
+        onViewStateChange={vi.fn()}
+        onBackHome={vi.fn()}
+        onAskThisLibrary={vi.fn()}
+        onSpacesChanged={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("运维值班手册")).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("button", { name: "检索检查" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "成员与权限" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "分块" })).toBeInTheDocument();
+
+    rerender(
+      <LibraryDetail
+        user={MOCK_ADMIN}
+        space={MOCK_SPACES[0]}
+        manageableSpaces={MOCK_SPACES}
+        viewState={baseViewState}
+        onViewStateChange={vi.fn()}
+        onBackHome={vi.fn()}
+        onAskThisLibrary={vi.fn()}
+        onSpacesChanged={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "检索检查" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "成员与权限" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "运行检查" })).toBeInTheDocument();
   });
 });

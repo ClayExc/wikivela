@@ -1,6 +1,14 @@
 # 对话模型与向量模型
 
-维拉使用 Chat Completions 流式接口。每个部署当前选择一个对话服务，修改配置后重启后端。下表是客户端的默认接入地址；服务商的模型权限、区域与专属套餐取决于实际账号。
+维拉使用 Chat Completions 流式接口。每个部署选择一个对话服务。v0.3 开发版支持在单进程工作台中切换并立即生效。修改环境变量后仍需重启。下表是默认接入地址，服务商的模型权限、区域与专属套餐取决于实际账号。
+
+## 在工作台切换对话模型
+
+使用系统管理员账号打开「模型设置」，选择服务商并填写模型 ID。核对请求目标后点「试连」。服务端只发送固定短问题，可能计费。成功后五分钟内点击「启用配置」。遇到故障可点「恢复上次配置」。首次从未配置状态启用后，恢复会回到本地检索预览。
+
+部署者可以在本地环境变量 WIKIVELA_PROVIDER_KEYS 中按服务商代号预配 JSON 映射，例如 `{"qwen":"替换为实际密钥"}`。密钥留在服务端，网页不接收密钥或自定义地址。当前环境选中的服务优先使用 WIKIVELA_LLM_API_KEY，其他服务使用各自的映射项。切换时不会把现有服务的密钥复制给另一家。自定义地址仅从部署配置取得。
+
+工作台的选择保存在当前 SQLite 库，优先于启动时的默认对话选择。数据库保存服务商代号、模型 ID 和目标标识，不保存密钥。地址变更后请重新试连。试连凭证仅在当前进程有效。多进程部署的热更新尚未支持。命令行 check_model 检查环境配置，工作台试连检查页面选中的配置。
 
 | 服务及官方说明 | WIKIVELA_LLM_PROVIDER | 默认地址 |
 | --- | --- | --- |
@@ -51,7 +59,18 @@ WIKIVELA_EMBEDDING_API_KEY=your-separate-key
 WIKIVELA_EMBEDDING_MODEL=your-embedding-id
 ```
 
-设置独立地址后仅使用独立密钥。未指定独立地址时沿用对话服务地址和密钥，前提是它也提供 embeddings。切换向量模型后需重新导入资料。使用本地模型时，安装 requirements-optional.txt，设置 WIKIVELA_EMBEDDING_BACKEND=sentence_transformers 和相应模型名。
+设置独立地址后仅使用独立密钥。未指定独立地址时沿用启动环境中的对话地址和密钥，前提是它也提供 embeddings。网页切换对话模型不会改变向量服务。使用本地模型时，安装 requirements-optional.txt，设置 WIKIVELA_EMBEDDING_BACKEND=sentence_transformers 和相应模型名。
+
+### 升级旧库或更换向量模型
+
+旧版片段缺少完整编码器标识。检索范围内存在不兼容片段时，维拉对该次请求仅使用关键词。请先停止服务、备份整个数据目录，并在副本上演练。确认 WIKIVELA_DATA_DIR 指向正确目录，确认目标模型后执行以下命令。第二条会修改当前库。
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.reindex_vectors
+.\.venv\Scripts\python.exe -m scripts.reindex_vectors --apply --backup "$env:TEMP\wikivela-before-reindex.sqlite"
+```
+
+备份路径必须不存在，请妥善保管数据库快照。远程向量服务还需显式传入 `--allow-remote`，会把所有活跃就绪分块发送到配置的向量服务。重建期间暂停写入。新向量完整生成后在单个事务中切换，失败时保留原向量。恢复时停止服务并用完整备份还原原数据目录和模型配置。数据库快照本身不包含上传文件。重启后在「检索检查」中复测。
 
 ## 验证范围
 

@@ -70,9 +70,9 @@ class OpenAICompatibleLLMClient:
         return self.settings.llm_configured
 
     def stream_chat(self, *, system_prompt: str, user_prompt: str) -> Iterator[str]:
-        if not self.configured:
-            raise RuntimeError("未配置大模型接口参数")
         cfg = self.settings
+        if not cfg.llm_configured:
+            raise RuntimeError("未配置大模型接口参数")
         base = cfg.chat_base_url
         url = base if base.endswith("/chat/completions") else base + "/chat/completions"
         headers = {"Accept": "text/event-stream"}

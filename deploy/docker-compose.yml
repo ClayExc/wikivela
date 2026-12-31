@@ -1,0 +1,55 @@
+services:
+  backend:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    env_file:
+      - path: .env.deploy
+        required: false
+    environment:
+      WIKIVELA_DATA_DIR: /data
+      WIKIVELA_HOST: 0.0.0.0
+      WIKIVELA_PORT: 8100
+    ports:
+      - "8100:8100"
+    volumes:
+      - wikivela_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # 可选独立调度 Worker：docker compose --profile worker up -d
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    profiles: ["worker"]
+    env_file:
+      - path: .env.deploy
+        required: false
+    environment:
+      WIKIVELA_DATA_DIR: /data
+    volumes:
+      - wikivela_data:/data
+    command: ["python", "-m", "backend.jobs.worker", "--interval", "5"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.frontend
+    ports:
+      - "3100:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  wikivela_data:

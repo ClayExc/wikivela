@@ -163,3 +163,21 @@ def test_followup_cannot_cross_library_or_invent_details(client):
     switched = ask(client, b, "它怎么重置？", session_id=first["session_id"])
     assert switched["status"] == "needs_document"
     assert "青檀" not in str(switched)
+
+
+def test_preview_requires_support_for_requested_property(client):
+    kb = library(client, "设施手册", "# 会议投影设备\n投影设备使用遥控器启动，预热需要三分钟。",
+                 "# 存储设备\n磁盘容量为 5 TB。")
+    for q in ["投影设备的维修单价是多少？", "投影设备的重量是多少？"]:
+        res = ask(client,kb,q)
+        assert res["status"] == "insufficient_evidence", res["answer"]
+        assert not res["citations"]
+    assert ask(client,kb,"投影设备怎么启动？")["status"] == "answered"
+    assert ask(client,kb,"磁盘容量是多少？")["status"] == "answered"
+    assert ask(client,kb,"投影设备预热需要几分钟？")["status"] == "answered"
+
+
+def test_english_preview_needs_more_than_common_topic(client):
+    kb = library(client, "Studio", "# Microphone\nConnect the microphone to the mixer with a balanced cable.")
+    assert ask(client,kb,"What is the microphone serial number?")["status"] == "insufficient_evidence"
+    assert ask(client,kb,"How do I connect the microphone to the mixer?")["status"] == "answered"

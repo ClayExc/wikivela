@@ -41,6 +41,7 @@ interface ChatWorkspaceProps {
   returnLibrary?: SpaceSummary | null;
   onActiveSessionChange?: (sessionId: string | null) => void;
   onReturnToLibrary?: (kbId: string) => void;
+  onWikiDraft?: (kbId: string, pageId: string) => void;
   onAddDocumentsToLibrary?: (kbId: string) => void;
   onOpenLibrariesHome?: () => void;
   onSessionsChanged?: () => Promise<void>;
@@ -73,6 +74,7 @@ export function ChatWorkspace({
   returnLibrary = null,
   onActiveSessionChange,
   onReturnToLibrary,
+  onWikiDraft,
   onAddDocumentsToLibrary,
   onOpenLibrariesHome,
   onSessionsChanged,
@@ -96,6 +98,7 @@ export function ChatWorkspace({
   const [queryInput, setQueryInput] = useState("");
   const [documentIds, setDocumentIds] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
+  const [savingWiki, setSavingWiki] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<{
     kbId: string;
@@ -678,6 +681,11 @@ export function ChatWorkspace({
                               ? "维拉 · 模型回答"
                               : "维拉 · 检索预览"}
                         </span>
+                        {msg.retrieval_trace?.degradation && !msg.redacted && (
+                          <span className="text-amber-800" title={msg.retrieval_trace.degradation}>
+                            当前仅使用关键词检索
+                          </span>
+                        )}
                         {msg.llm_verification_status === "llm_fallback_preview" && (
                           <span className="text-amber-800">模型未完成回答，已显示原文摘录</span>
                         )}
@@ -694,6 +702,33 @@ export function ChatWorkspace({
                         )}
                       </div>
 
+                      {saveCheck.allowed && onWikiDraft && saveCheck.targetSpace && (
+                        <button type="button" className="wv-btn-secondary px-2 py-1"
+                          disabled={savingWiki || sending}
+                          onClick={async () => {
+                            if (!saveCheck.targetSpace || savingWiki) return;
+                            const kb = saveCheck.targetSpace;
+                            if (!window.confirm("将此回答和来源保存为「" + kb.name + "」的 Wiki 草稿？该库的管理者可以查看。")) return;
+                            setSavingWiki(true);
+                            try {
+                              const page = await api.saveWikiDraft({
+                                kb_id: kb.kb_id, base_revision: 0,
+                                title: priorUserQuery.trim().slice(0, 150) || "问答整理",
+                                summary: "", content: msg.content, related_page_ids: [],
+                                generated_by_model: msg.response_mode === "llm_grounded",
+                                source_refs: msg.citations.map(c => ({
+                                  doc_id: c.doc_id, version_id: c.version_id,
+                                  chunk_id: c.chunk_id, ref_index: c.citation_index,
+                                })),
+                              });
+                              onWikiDraft(kb.kb_id, page.page_id);
+                            } catch (e) {
+                              setErrorBanner(e instanceof ApiError ? e.message : "保存失败，请先检查 Wiki 目录");
+                            } finally {
+                              setSavingWiki(false);
+                            }
+                          }}>存为 Wiki 草稿</button>
+                      )}
                       {!msg.redacted && msg.status === "answered" && (
                         <button
                           type="button"

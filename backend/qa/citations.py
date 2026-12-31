@@ -27,7 +27,7 @@ class CitationValidation:
         return self.total - self.valid
 
 
-def validate_citations(answer: str, source_count: int) -> CitationValidation:
+def validate_citations(answer: str, source_count: int | set[int]) -> CitationValidation:
     stream = CitationStreamFilter(source_count)
     stream.feed(answer)
     return stream.finish()[1]
@@ -36,7 +36,7 @@ def validate_citations(answer: str, source_count: int) -> CitationValidation:
 class CitationStreamFilter:
     """在引用编号跨流式分片时安全过滤越界引用。"""
 
-    def __init__(self, source_count: int):
+    def __init__(self, source_count: int | set[int]):
         self.source_count = source_count
         self._pending = ""
         self._code = ""
@@ -57,7 +57,8 @@ class CitationStreamFilter:
             return raw
         self._total += 1
         number = int(match.group(1))
-        if 1 <= number <= self.source_count:
+        allowed = self.source_count
+        if (number in allowed if isinstance(allowed, set) else 1 <= number <= allowed):
             self._valid += 1
             return match.group(0)
         self._removed.append(number)

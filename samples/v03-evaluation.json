@@ -1,0 +1,674 @@
+{
+  "documents": {
+    "S01": {
+      "ext": "md",
+      "title": "交接清单",
+      "content": "项目移交前先列出未完成任务，标注责任人和截止时间。接手人确认后由项目负责人归档。"
+    },
+    "S02": {
+      "ext": "txt",
+      "title": "值班安排",
+      "content": "值班表每周四发布。临时换班需双方确认，再由排班员更新共享日历。"
+    },
+    "S03": {
+      "ext": "docx",
+      "title": "会议纪要",
+      "content": "讨论决定和待办事项分栏记录。主持人应在会后一个工作日内把会议纪要发给参会者。"
+    },
+    "S04": {
+      "ext": "md",
+      "title": "资料归档",
+      "content": "原始素材放在只读目录，发布稿和编辑稿分别保留。归档包按年份和季度命名。"
+    },
+    "S05": {
+      "ext": "txt",
+      "title": "访客接待",
+      "content": "外部访客需由接待人提前一天登记，前台凭预约码换发临时卡。离开时交还前台。"
+    },
+    "S06": {
+      "ext": "docx",
+      "title": "图标交付",
+      "content": "图标设计采用二十四像素网格，导出 SVG 并保留描边。交付包还需包含深色背景预览图，方便检查暗色背景下的可见性。"
+    },
+    "S07": {
+      "ext": "md",
+      "title": "照片冲印",
+      "content": "冲印前按成品比例裁剪照片，并将色彩空间转为 sRGB。门店收到文件后先输出小样。"
+    },
+    "S08": {
+      "ext": "txt",
+      "title": "字幕校对",
+      "content": "字幕每行不超过十六个汉字。时间码从第一句对白开始，复核时对照音轨逐句播放。"
+    },
+    "S09": {
+      "ext": "docx",
+      "title": "视频发布",
+      "content": "发布前用耳机检查左右声道。上传视频后选择横版封面，确认简介和标签，再设定公开时间。"
+    },
+    "S10": {
+      "ext": "md",
+      "title": "纸张装订",
+      "content": "双面印刷从长边翻页。左侧预留十二毫米装订边，封底不印页码。"
+    },
+    "S11": {
+      "ext": "txt",
+      "title": "采集器配网",
+      "content": "采集器指示灯慢闪时进入配网状态。选择 2.4 GHz 网络，连接成功后蓝灯常亮。"
+    },
+    "S12": {
+      "ext": "docx",
+      "title": "温控探头",
+      "content": "温控探头安装在回风口旁，避免阳光直射。每季度用标准温度计校准并记录偏差。"
+    },
+    "S13": {
+      "ext": "md",
+      "title": "日志轮转",
+      "content": "应用日志每天零点轮转，压缩后保留十四天。排查问题时按请求编号关联同一次调用。"
+    },
+    "S14": {
+      "ext": "txt",
+      "title": "发布回退",
+      "content": "服务发布前记录当前镜像标签。异常率持续升高时停止放量，恢复上一个健康镜像。"
+    },
+    "S15": {
+      "ext": "docx",
+      "title": "数据字典",
+      "content": "字段名称使用小写字母和下划线。新增字段必须补充中文释义、类型和空值含义。"
+    },
+    "S16": {
+      "ext": "pdf",
+      "title": "Printer setup",
+      "content": "The printer uses tray B for labels. Load paper face down and select the matte profile."
+    },
+    "S17": {
+      "ext": "pdf",
+      "title": "Battery care",
+      "content": "Store batteries at half charge in a dry cabinet. Inspect the terminals monthly."
+    },
+    "S18": {
+      "ext": "pdf",
+      "title": "Backup rotation",
+      "content": "The archive runs every Friday. Keep two encrypted copies in separate locations."
+    },
+    "S19": {
+      "ext": "pdf",
+      "title": "Camera lens",
+      "content": "Clean the camera lens with a blower before using a soft cloth. Avoid household detergents."
+    },
+    "S20": {
+      "ext": "pdf",
+      "title": "Network recovery",
+      "content": "Restart the router before the modem. Wait for a steady white indicator before reconnecting."
+    }
+  },
+  "questions": [
+    {
+      "query": "项目移交清单包含哪些内容？",
+      "expected": [
+        "S01"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "谁负责把交接记录存档？",
+      "expected": [
+        "S01"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "换人跟进时怎么记录未完成的工作？",
+      "expected": [
+        "S01"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "移交后奖金怎么算？",
+      "expected": [],
+      "split": "dev"
+    },
+    {
+      "query": "值班表什么时候发布？",
+      "expected": [
+        "S02"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "临时换班由谁更新日历？",
+      "expected": [
+        "S02"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "当班的人突然有事要和别人调班怎么办？",
+      "expected": [
+        "S02"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "值班夜宵在哪里领取？",
+      "expected": [],
+      "split": "holdout"
+    },
+    {
+      "query": "会议纪要分几栏？",
+      "expected": [
+        "S03"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "会后纪要最迟何时发出？",
+      "expected": [
+        "S03"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "谁负责把讨论结果发给到场同事？",
+      "expected": [
+        "S03"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "会议室最大能坐多少人？",
+      "expected": [],
+      "split": "dev"
+    },
+    {
+      "query": "资料归档包如何命名？",
+      "expected": [
+        "S04"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "原始素材允许修改吗？",
+      "expected": [
+        "S04"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "最终发布的文件和可编辑文件放一起吗？",
+      "expected": [
+        "S04"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "归档服务器的磁盘容量是多少？",
+      "expected": [],
+      "split": "dev"
+    },
+    {
+      "query": "访客由谁登记？",
+      "expected": [
+        "S05"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "临时卡归还给谁？",
+      "expected": [
+        "S05"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "来访的人到前台要出示什么？",
+      "expected": [
+        "S05"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "访客停车免费时间有多长？",
+      "expected": [],
+      "split": "holdout"
+    },
+    {
+      "query": "图标设计网格是多少像素？",
+      "expected": [
+        "S06"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "导出的 SVG 保留什么？",
+      "expected": [
+        "S06"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "设计交付包为什么还要准备暗色预览？",
+      "expected": [
+        "S06"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "品牌指定的英文字体叫什么？",
+      "expected": [],
+      "split": "dev"
+    },
+    {
+      "query": "冲印照片采用什么色彩空间？",
+      "expected": [
+        "S07"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "门店先输出什么？",
+      "expected": [
+        "S07"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "相片洗印前要怎么调整长宽比？",
+      "expected": [
+        "S07"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "冲印店周日几点打烊？",
+      "expected": [],
+      "split": "dev"
+    },
+    {
+      "query": "字幕每行最多几个汉字？",
+      "expected": [
+        "S08"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "时间码从何时开始？",
+      "expected": [
+        "S08"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "如何检查台词跟声音是否同步？",
+      "expected": [
+        "S08"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "字幕翻译每分钟收费多少？",
+      "expected": [],
+      "split": "holdout"
+    },
+    {
+      "query": "发布视频前如何检查声道？",
+      "expected": [
+        "S09"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "封面应该横版还是竖版？",
+      "expected": [
+        "S09"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "视频上传后还要填哪些信息？",
+      "expected": [
+        "S09"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "视频允许的最大文件是多少？",
+      "expected": [],
+      "split": "dev"
+    },
+    {
+      "query": "装订边预留多少毫米？",
+      "expected": [
+        "S10"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "双面印刷的翻页方式是什么？",
+      "expected": [
+        "S10"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "最后一张封底要不要写页数？",
+      "expected": [
+        "S10"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "装订机使用几号订书钉？",
+      "expected": [],
+      "split": "dev"
+    },
+    {
+      "query": "采集器配网时指示灯怎样闪？",
+      "expected": [
+        "S11"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "支持哪个无线频段？",
+      "expected": [
+        "S11"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "怎么知道设备已经连上无线网？",
+      "expected": [
+        "S11"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "采集器电池能持续几小时？",
+      "expected": [],
+      "split": "holdout"
+    },
+    {
+      "query": "温控探头安装在哪里？",
+      "expected": [
+        "S12"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "探头多久校准一次？",
+      "expected": [
+        "S12"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "如何确认温度读数是否准确？",
+      "expected": [
+        "S12"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "温控探头的采购单价是多少？",
+      "expected": [],
+      "split": "dev"
+    },
+    {
+      "query": "应用日志何时轮转？",
+      "expected": [
+        "S13"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "压缩日志保留多久？",
+      "expected": [
+        "S13"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "怎么查同一请求的所有记录？",
+      "expected": [
+        "S13"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "日志压缩用的是什么算法？",
+      "expected": [],
+      "split": "dev"
+    },
+    {
+      "query": "发布前记录什么镜像信息？",
+      "expected": [
+        "S14"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "何时停止放量？",
+      "expected": [
+        "S14"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "上线后失败越来越多该切回哪个版本？",
+      "expected": [
+        "S14"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "发布回退的报警电话是什么？",
+      "expected": [],
+      "split": "holdout"
+    },
+    {
+      "query": "字段名称采用什么格式？",
+      "expected": [
+        "S15"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "新增字段的说明包含哪些项目？",
+      "expected": [
+        "S15"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "缺失值代表什么需要写进数据字典吗？",
+      "expected": [
+        "S15"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "数据仓库采用哪个数据库品牌？",
+      "expected": [],
+      "split": "dev"
+    },
+    {
+      "query": "Which tray holds labels?",
+      "expected": [
+        "S16"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "Which printer profile should I select?",
+      "expected": [
+        "S16"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "标签纸放入打印机时哪面朝下？",
+      "expected": [
+        "S16"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "What is the price of printer ink?",
+      "expected": [],
+      "split": "dev"
+    },
+    {
+      "query": "Where should batteries be stored?",
+      "expected": [
+        "S17"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "When to inspect battery terminals?",
+      "expected": [
+        "S17"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "电池长期存放前充多少电？",
+      "expected": [
+        "S17"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "How long is the battery warranty?",
+      "expected": [],
+      "split": "holdout"
+    },
+    {
+      "query": "Which day does the archive run?",
+      "expected": [
+        "S18"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "How many backup copies are kept?",
+      "expected": [
+        "S18"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "备份副本是否应该分开保存？",
+      "expected": [
+        "S18"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "Which encryption vendor supplies the archive?",
+      "expected": [],
+      "split": "dev"
+    },
+    {
+      "query": "What cleans the lens first?",
+      "expected": [
+        "S19"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "What detergents are prohibited?",
+      "expected": [
+        "S19"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "镜头除尘后用什么材料擦拭？",
+      "expected": [
+        "S19"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "What is the camera model number?",
+      "expected": [],
+      "split": "dev"
+    },
+    {
+      "query": "Which network device restarts first?",
+      "expected": [
+        "S20"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "Which indicator means ready to reconnect?",
+      "expected": [
+        "S20"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "网络恢复时路由器和调制解调器先重启哪个？",
+      "expected": [
+        "S20"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "What is the wireless password?",
+      "expected": [],
+      "split": "holdout"
+    },
+    {
+      "query": "会议和交接各由谁负责后续整理？",
+      "expected": [
+        "S01",
+        "S03"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "字幕和视频发布时怎样检查声音？",
+      "expected": [
+        "S08",
+        "S09"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "照片冲印和纸张装订前怎样处理尺寸？",
+      "expected": [
+        "S07",
+        "S10"
+      ],
+      "split": "dev"
+    },
+    {
+      "query": "采集器配网与 Network recovery 完成时分别亮什么灯？",
+      "expected": [
+        "S11",
+        "S20"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "发布回退和日志排查分别需要什么标识？",
+      "expected": [
+        "S13",
+        "S14"
+      ],
+      "split": "holdout"
+    },
+    {
+      "query": "Printer setup 和 Camera lens 分别有什么操作注意事项？",
+      "expected": [
+        "S16",
+        "S19"
+      ],
+      "split": "dev"
+    }
+  ]
+}

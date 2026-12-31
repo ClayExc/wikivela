@@ -309,6 +309,35 @@ class Database:
                 );
                 CREATE INDEX IF NOT EXISTS idx_audit_created
                     ON audit_logs(created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS wiki_pages (
+                    page_id TEXT PRIMARY KEY,
+                    kb_id TEXT NOT NULL REFERENCES knowledge_bases(kb_id) ON DELETE CASCADE,
+                    revision INTEGER NOT NULL DEFAULT 0,
+                    published_revision INTEGER
+                );
+                CREATE INDEX IF NOT EXISTS idx_wiki_kb ON wiki_pages(kb_id);
+                CREATE TABLE IF NOT EXISTS wiki_automation (
+                    kb_id TEXT PRIMARY KEY REFERENCES knowledge_bases(kb_id) ON DELETE CASCADE,
+                    enabled INTEGER NOT NULL DEFAULT 0,
+                    last_error TEXT
+                );
+                CREATE TABLE IF NOT EXISTS wiki_topics (
+                    kb_id TEXT NOT NULL REFERENCES knowledge_bases(kb_id) ON DELETE CASCADE,
+                    topic_key TEXT NOT NULL,
+                    page_id TEXT NOT NULL UNIQUE REFERENCES wiki_pages(page_id) ON DELETE CASCADE,
+                    auto_revision INTEGER NOT NULL,
+                    PRIMARY KEY(kb_id,topic_key)
+                );
+                CREATE TABLE IF NOT EXISTS wiki_revisions (
+                    page_id TEXT NOT NULL REFERENCES wiki_pages(page_id) ON DELETE CASCADE,
+                    revision INTEGER NOT NULL,
+                    payload TEXT NOT NULL,
+                    editor_name TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    published_at TEXT,
+                    PRIMARY KEY(page_id, revision)
+                );
                 """
             )
             self._apply_incremental_migrations(conn)
@@ -328,6 +357,7 @@ class Database:
         """v0.2 幂等增量升级：保留既有 v0.1 全部数据与表结构，不重建外键表。"""
 
         # 1) documents 增量字段：标签、是否显式声明制度文号、摘要
+        self._ensure_column(conn, "wiki_automation", "mode", "TEXT NOT NULL DEFAULT 'tags'")
         self._ensure_column(
             conn, "documents", "tags_json", "TEXT NOT NULL DEFAULT '[]'"
         )

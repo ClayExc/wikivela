@@ -19,6 +19,7 @@ from backend.core.exceptions import ForbiddenError, NotFoundError, ValidationErr
 from backend.ingestion.markdown_parser import MarkdownParseError, parse_iso_date
 from backend.qa.citations import CitationStreamFilter, validate_citations
 from backend.qa.llm_client import OpenAICompatibleLLMClient
+from backend.qa.evidence import missing_attribute
 from backend.qa.query_understanding import QueryFeatures, analyze_query, followup_scope
 from backend.qa.rule_evaluator import (
     ChecklistItem,
@@ -503,6 +504,7 @@ class QAService:
         document_ids: list[str] | None = None,
         apply_date: str | None,
         session_id: str | None,
+        inspect_only: bool = False,
     ) -> PreparedQAPlan:
         """统一准备阶段：实时授权 -> 会话权限复核 -> 版本解析 -> 先过滤后召回 -> 规则核验。"""
 
@@ -542,13 +544,12 @@ class QAService:
         authorized_history = self._authorized_history_user_turns(
             user=user, session_id=session_id, kb_ids=selected_kb_ids, document_ids=selected_docs
         )
-        session = self.session_repo.ensure_session(
+        resolved_session_id = "" if inspect_only else self.session_repo.ensure_session(
             session_id=session_id,
             user_id=user.user_id,
             title=query,
             kb_ids=selected_kb_ids,
-        )
-        resolved_session_id = session["session_id"]
+        )["session_id"]
 
         if not selected_kb_ids:
             empty_features = analyze_query(
@@ -696,6 +697,12 @@ class QAService:
             selected=selected,
             has_matched_rule=bool(rule_summary.evaluations),
         )
+        if (not missing_topics and not rule_summary.evaluations and not rule_summary.needs_date_clarification
+                and not trace.is_neural_embedding and not self.llm_client.configured):
+            missing_topics = missing_attribute(features, [
+                f"{item.chunk.doc_title} {item.chunk.section_path} {item.chunk.parent_content}"
+                for item in selected
+            ])
 
         # 非数值类多版本分歧检查（仅当问句证据充分且未提供申请日、同一条款跨版本正文不同时触发）
         if (
@@ -732,6 +739,8 @@ class QAService:
                     )
 
         trace_view = {
+            "degradation": trace.degradation,
+            "token_cache_hits": trace.token_cache_hits,
             "followup_source": all_versions[0]["title"] if focus and selected else None,
             "retrieval_mode": trace.retrieval_mode,
             "embedding_backend": trace.embedding_backend,
@@ -745,6 +754,12 @@ class QAService:
             "candidates": [
                 {
                     "chunk_id": cand.chunk.chunk_id,
+                    **({
+                        "doc_id": cand.chunk.doc_id,
+                        "version_id": cand.chunk.version_id,
+                        "section_path": cand.chunk.section_path,
+                        "excerpt": cand.chunk.content[:320],
+                    } if inspect_only else {}),
                     "doc_title": cand.chunk.doc_title,
                     "policy_code": cand.chunk.policy_code,
                     "version_label": cand.chunk.version_label,
@@ -760,7 +775,7 @@ class QAService:
                     "rrf_score": round(cand.rrf_score, 6),
                     "final_rank": cand.final_rank,
                 }
-                for cand in trace.candidates[:8]
+                for cand in (trace.candidates if inspect_only else trace.candidates[:8])
             ],
         }
 

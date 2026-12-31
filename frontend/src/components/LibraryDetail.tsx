@@ -1,10 +1,11 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
 import {
   ArrowLeft,
   ClipboardCheck,
   Eye,
   FileUp,
   History,
+  Layers,
   MessageSquarePlus,
   RefreshCw,
   Search,
@@ -31,20 +32,34 @@ import type {
   TagCountItem,
   UserProfile,
 } from "../types";
+import { DocumentChunksDrawer } from "./DocumentChunksDrawer";
 import { ProvenanceDrawer } from "./ProvenanceDrawer";
+import {
+  RetrievalInspector,
+  type RetrievalInspectState,
+} from "./RetrievalInspector";
+
+const WikiWorkspace = lazy(() =>
+  import("./wiki/WikiWorkspace").then((m) => ({ default: m.WikiWorkspace })),
+);
 
 export interface LibraryViewState {
-  subTab: "docs" | "search" | "members";
+  wikiPageId?: string;
+  subTab: "docs" | "wiki" | "search" | "inspect" | "members";
   filterQuery: string;
   statusFilter: string;
   tagFilter: string;
   sortBy: string;
   searchInput: string;
+  inspectState?: RetrievalInspectState;
 }
 
 interface LibraryDetailProps {
   user: UserProfile;
   space: SpaceSummary;
+  manageableSpaces?: SpaceSummary[];
+  embeddingRemote?: boolean;
+  modelConfigured?: boolean;
   initialOpenImport?: boolean;
   viewState: LibraryViewState;
   onViewStateChange: (next: LibraryViewState) => void;
@@ -62,6 +77,9 @@ function formatBytes(size: number): string {
 export function LibraryDetail({
   user,
   space,
+  manageableSpaces,
+  embeddingRemote = false,
+  modelConfigured = false,
   initialOpenImport = false,
   viewState,
   onViewStateChange,
@@ -71,8 +89,10 @@ export function LibraryDetail({
 }: LibraryDetailProps) {
   const isAdmin = user.system_role === "admin";
   const canManage = isAdmin || space.user_role === "manager";
-  const effectiveSubTab: "docs" | "search" | "members" =
-    !canManage && viewState.subTab === "members" ? "docs" : viewState.subTab;
+  const effectiveSubTab: "docs" | "wiki" | "search" | "inspect" | "members" =
+    !canManage && (viewState.subTab === "members" || viewState.subTab === "inspect")
+      ? "docs"
+      : viewState.subTab;
 
   const [docs, setDocs] = useState<DocumentVersionSummary[]>([]);
   const [tags, setTags] = useState<TagCountItem[]>([]);
@@ -82,6 +102,7 @@ export function LibraryDetail({
 
   const [previewChunkId, setPreviewChunkId] = useState<string | null>(null);
   const [previewVersionId, setPreviewVersionId] = useState<string | null>(null);
+  const [chunksVersion, setChunksVersion] = useState<DocumentVersionSummary | null>(null);
 
   const [showImport, setShowImport] = useState(initialOpenImport && canManage);
   const [importFiles, setImportFiles] = useState<File[]>([]);
@@ -122,6 +143,7 @@ export function LibraryDetail({
   const [newUserPassword, setNewUserPassword] = useState("");
 
   useEffect(() => {
+    setChunksVersion(null);
     if (initialOpenImport && canManage) {
       setShowImport(true);
     }
@@ -336,6 +358,7 @@ export function LibraryDetail({
     try {
       await api.deleteDocument(doc.doc_id);
       if (previewVersionId === doc.version_id) setPreviewVersionId(null);
+      if (chunksVersion?.doc_id === doc.doc_id) setChunksVersion(null);
       if (historyDoc?.doc_id === doc.doc_id) setHistoryDoc(null);
       await loadDocuments();
       await onSpacesChanged();
@@ -541,12 +564,15 @@ export function LibraryDetail({
               </div>
             </div>
 
-            <nav aria-label="知识库栏目" className="flex items-center gap-7 mt-5">
+            <nav
+              aria-label="知识库栏目"
+              className="flex items-center gap-6 sm:gap-7 mt-5 overflow-x-auto"
+            >
               <button
                 type="button"
                 onClick={() => onViewStateChange({ ...viewState, subTab: "docs" })}
                 aria-current={effectiveSubTab === "docs" ? "page" : undefined}
-                className={`pb-3 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] border-b-2 transition-colors cursor-pointer ${
+                className={`pb-3 shrink-0 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] border-b-2 transition-colors cursor-pointer ${
                   effectiveSubTab === "docs"
                     ? "border-[var(--wv-accent)] text-[var(--wv-accent)] font-medium"
                     : "border-transparent text-[var(--wv-ink-muted)] hover:text-[var(--wv-ink)]"
@@ -556,9 +582,21 @@ export function LibraryDetail({
               </button>
               <button
                 type="button"
+                onClick={() => onViewStateChange({ ...viewState, subTab: "wiki" })}
+                aria-current={effectiveSubTab === "wiki" ? "page" : undefined}
+                className={`pb-3 shrink-0 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] border-b-2 transition-colors cursor-pointer ${
+                  effectiveSubTab === "wiki"
+                    ? "border-[var(--wv-accent)] text-[var(--wv-accent)] font-medium"
+                    : "border-transparent text-[var(--wv-ink-muted)] hover:text-[var(--wv-ink)]"
+                }`}
+              >
+                Wiki
+              </button>
+              <button
+                type="button"
                 onClick={() => onViewStateChange({ ...viewState, subTab: "search" })}
                 aria-current={effectiveSubTab === "search" ? "page" : undefined}
-                className={`pb-3 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] border-b-2 transition-colors cursor-pointer ${
+                className={`pb-3 shrink-0 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] border-b-2 transition-colors cursor-pointer ${
                   effectiveSubTab === "search"
                     ? "border-[var(--wv-accent)] text-[var(--wv-accent)] font-medium"
                     : "border-transparent text-[var(--wv-ink-muted)] hover:text-[var(--wv-ink)]"
@@ -570,10 +608,26 @@ export function LibraryDetail({
                 <button
                   type="button"
                   onClick={() =>
+                    onViewStateChange({ ...viewState, subTab: "inspect" })
+                  }
+                  aria-current={effectiveSubTab === "inspect" ? "page" : undefined}
+                  className={`pb-3 shrink-0 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] border-b-2 transition-colors cursor-pointer ${
+                    effectiveSubTab === "inspect"
+                      ? "border-[var(--wv-accent)] text-[var(--wv-accent)] font-medium"
+                      : "border-transparent text-[var(--wv-ink-muted)] hover:text-[var(--wv-ink)]"
+                  }`}
+                >
+                  检索检查
+                </button>
+              )}
+              {canManage && (
+                <button
+                  type="button"
+                  onClick={() =>
                     onViewStateChange({ ...viewState, subTab: "members" })
                   }
                   aria-current={effectiveSubTab === "members" ? "page" : undefined}
-                  className={`pb-3 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] border-b-2 transition-colors cursor-pointer ${
+                  className={`pb-3 shrink-0 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] border-b-2 transition-colors cursor-pointer ${
                     effectiveSubTab === "members"
                       ? "border-[var(--wv-accent)] text-[var(--wv-accent)] font-medium"
                       : "border-transparent text-[var(--wv-ink-muted)] hover:text-[var(--wv-ink)]"
@@ -986,6 +1040,7 @@ export function LibraryDetail({
                               <button
                                 type="button"
                                 onClick={() => {
+                                  setChunksVersion(null);
                                   setPreviewChunkId(null);
                                   setPreviewVersionId(doc.version_id);
                                 }}
@@ -995,6 +1050,18 @@ export function LibraryDetail({
                                 查看原文
                               </button>
                             )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPreviewChunkId(null);
+                                setPreviewVersionId(null);
+                                setChunksVersion(doc);
+                              }}
+                              className="wv-btn-ghost px-2.5 py-1.5"
+                            >
+                              <Layers className="w-4 h-4" />
+                              分块
+                            </button>
                             {canManage && (
                               <button
                                 type="button"
@@ -1237,6 +1304,7 @@ export function LibraryDetail({
                               <button
                                 type="button"
                                 onClick={() => {
+                                  setChunksVersion(null);
                                   setPreviewChunkId(null);
                                   setPreviewVersionId(ver.version_id);
                                 }}
@@ -1245,6 +1313,18 @@ export function LibraryDetail({
                                 查看原文
                               </button>
                             )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPreviewChunkId(null);
+                                setPreviewVersionId(null);
+                                setChunksVersion(ver);
+                              }}
+                              className="wv-btn-ghost px-2.5 py-1.5"
+                            >
+                              <Layers className="w-4 h-4" />
+                              分块
+                            </button>
                             {ver.index_status === "ready" && ver.rule_count > 0 && (
                               <button
                                 type="button"
@@ -1323,6 +1403,30 @@ export function LibraryDetail({
               </>
             )}
 
+            {/* Tab 1.5：团队 Wiki */}
+            {effectiveSubTab === "wiki" && (
+              <Suspense
+                fallback={
+                  <div aria-busy="true" className="py-10 text-center wv-meta">
+                    正在加载团队 Wiki…
+                  </div>
+                }
+              >
+                <WikiWorkspace
+                  initialPageId={viewState.wikiPageId}
+                  space={space}
+                  canManage={canManage}
+                  readyDocs={docs.filter((d) => d.index_status === "ready")}
+                  modelConfigured={modelConfigured}
+                  onOpenChunk={(chunkId) => {
+                    setChunksVersion(null);
+                    setPreviewVersionId(null);
+                    setPreviewChunkId(chunkId);
+                  }}
+                />
+              </Suspense>
+            )}
+
             {/* Tab 2：不用模型的库内搜索 */}
             {effectiveSubTab === "search" && (
               <section className="space-y-5">
@@ -1397,6 +1501,39 @@ export function LibraryDetail({
                   </div>
                 )}
               </section>
+            )}
+
+            {/* Tab 2.5：管理员检索检查 */}
+            {effectiveSubTab === "inspect" && canManage && (
+              <RetrievalInspector
+                space={space}
+                manageableSpaces={
+                  manageableSpaces && manageableSpaces.length > 0
+                    ? manageableSpaces
+                    : [space]
+                }
+                readyDocs={docs.filter((d) => d.index_status === "ready")}
+                embeddingRemote={embeddingRemote}
+                state={
+                  viewState.inspectState ?? {
+                    query: "",
+                    kbIds: [space.kb_id],
+                    documentIds: [],
+                    applyDate: "",
+                  }
+                }
+                onStateChange={(nextInspect) =>
+                  onViewStateChange({ ...viewState, inspectState: nextInspect })
+                }
+                onOpenChunk={(chunkId) => {
+                  setChunksVersion(null);
+                  setPreviewVersionId(null);
+                  setPreviewChunkId(chunkId);
+                }}
+                onGoToDocs={() =>
+                  onViewStateChange({ ...viewState, subTab: "docs" })
+                }
+              />
             )}
 
             {/* Tab 3：成员与权限 */}
@@ -1550,11 +1687,34 @@ export function LibraryDetail({
         </div>
       </div>
 
+      {/* 侧面分块只读预览面板 */}
+      <DocumentChunksDrawer
+        version={chunksVersion}
+        canManage={canManage}
+        onClose={() => setChunksVersion(null)}
+        onOpenChunk={(chunkId) => {
+          setChunksVersion(null);
+          setPreviewVersionId(null);
+          setPreviewChunkId(chunkId);
+        }}
+        onRetryVersion={
+          canManage
+            ? (ver) => {
+                setChunksVersion(null);
+                onViewStateChange({ ...viewState, subTab: "docs" });
+                setRetryingVersion(ver);
+                setRetryFile(null);
+                setRetryEffFrom(ver.effective_from ?? "");
+              }
+            : undefined
+        }
+      />
+
       {/* 侧面原文核对面板 */}
       <ProvenanceDrawer
         chunkId={previewChunkId}
         versionId={previewVersionId}
-        backLabel="返回文档列表"
+        backLabel={effectiveSubTab === "wiki" ? "返回 Wiki" : "返回文档列表"}
         onClose={() => {
           setPreviewChunkId(null);
           setPreviewVersionId(null);
