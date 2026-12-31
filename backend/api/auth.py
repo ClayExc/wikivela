@@ -37,8 +37,16 @@ def _to_profile(user: UserRecord) -> UserProfile:
 def bootstrap_status(
     container: AppContainer = Depends(get_container),
 ) -> BootstrapStatusResponse:
+    sso_providers: list[dict] = []
+    try:
+        from backend.enterprise.sso_rbac import EnterpriseIdentityService
+
+        sso_providers = EnterpriseIdentityService(container).list_public_providers()
+    except Exception:
+        sso_providers = []
     return BootstrapStatusResponse(
-        initialized=container.auth_service.is_initialized()
+        initialized=container.auth_service.is_initialized(),
+        sso_providers=sso_providers,
     )
 
 

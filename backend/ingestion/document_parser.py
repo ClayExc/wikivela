@@ -25,6 +25,13 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 from pypdf import PdfReader
 
+from backend.ingestion.enterprise_parsers import (
+    ocr_extract_pages,
+    parse_csv_document,
+    parse_html_document,
+    parse_pptx_document,
+    parse_xlsx_document,
+)
 from backend.ingestion.markdown_parser import (
     MarkdownParseError,
     ParsedChunk,
@@ -266,6 +273,13 @@ def parse_pdf_document(
             total_meaningful_chars += len(meaningful)
             page_entries.append((page_no, cleaned))
 
+    if not page_entries or total_meaningful_chars < _MIN_PDF_TEXT_CHARS:
+        ocr_pages = ocr_extract_pages(raw_bytes, filename=filename)
+        if ocr_pages:
+            page_entries = ocr_pages
+            total_meaningful_chars = sum(
+                len(re.sub(r"\s+", "", txt)) for _, txt in ocr_pages
+            )
     if not page_entries or total_meaningful_chars < _MIN_PDF_TEXT_CHARS:
         raise DocumentParseError(
             "该 PDF 未检测到可提取文字（疑似扫描图片型 PDF）；"
@@ -517,6 +531,34 @@ def parse_document_by_format(
         )
     if fmt == "docx":
         return parse_docx_document(
+            raw_bytes,
+            filename=filename,
+            overrides=overrides,
+            fallback_policy_code=fallback_policy_code,
+        )
+    if fmt == "xlsx":
+        return parse_xlsx_document(
+            raw_bytes,
+            filename=filename,
+            overrides=overrides,
+            fallback_policy_code=fallback_policy_code,
+        )
+    if fmt == "pptx":
+        return parse_pptx_document(
+            raw_bytes,
+            filename=filename,
+            overrides=overrides,
+            fallback_policy_code=fallback_policy_code,
+        )
+    if fmt == "csv":
+        return parse_csv_document(
+            raw_bytes,
+            filename=filename,
+            overrides=overrides,
+            fallback_policy_code=fallback_policy_code,
+        )
+    if fmt in {"html", "htm"}:
+        return parse_html_document(
             raw_bytes,
             filename=filename,
             overrides=overrides,

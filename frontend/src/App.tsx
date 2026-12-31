@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Menu, MessageSquarePlus, Search } from "lucide-react";
 import { AppSidebar } from "./components/AppSidebar";
 import { BrandMark } from "./components/BrandMark";
@@ -6,7 +6,25 @@ import { ChatWorkspace } from "./components/ChatWorkspace";
 import { LibrariesHome } from "./components/LibrariesHome";
 import { LibraryDetail, type LibraryViewState } from "./components/LibraryDetail";
 import { LoginPage } from "./components/LoginPage";
+import { ModelSettingsPage } from "./components/ModelSettingsPage";
 import { WorkspacePreview, WorkspaceSearch } from "./components/WorkspaceSearch";
+
+const AgentsPage = lazy(() =>
+  import("./features/agents/AgentsPage").then((m) => ({ default: m.AgentsPage })),
+);
+const IntegrationsPage = lazy(() =>
+  import("./features/integrations/IntegrationsPage").then((m) => ({
+    default: m.IntegrationsPage,
+  })),
+);
+const JobsOpsPage = lazy(() =>
+  import("./features/jobs/JobsOpsPage").then((m) => ({ default: m.JobsOpsPage })),
+);
+const EnterprisePage = lazy(() =>
+  import("./features/enterprise/EnterprisePage").then((m) => ({
+    default: m.EnterprisePage,
+  })),
+);
 import { api, ApiError, getStoredToken, setStoredToken } from "./lib/api";
 import { DEFAULT_HOME_VIEW, type HomeViewState } from "./lib/workspaceVisuals";
 import type {
@@ -47,7 +65,9 @@ export function App() {
   const [recentError, setRecentError] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
 
-  const [activeTab, setActiveTab] = useState<"libraries" | "chat">("libraries");
+  const [activeTab, setActiveTab] = useState<
+    "libraries" | "chat" | "agents" | "integrations" | "jobs" | "models" | "enterprise"
+  >("libraries");
   const [activeLibraryId, setActiveLibraryId] = useState<string | null>(null);
   const [autoOpenImportKbId, setAutoOpenImportKbId] = useState<string | null>(null);
   const [homeViewState, setHomeViewState] = useState<HomeViewState>(DEFAULT_HOME_VIEW);
@@ -263,6 +283,12 @@ export function App() {
     setAutoOpenImportKbId(null);
   }
 
+  function handleOpenModels() {
+    if (user?.system_role !== "admin") return;
+    setPreviewDoc(null);
+    setActiveTab("models");
+  }
+
   function handleStartNewChat(kbIds?: string[], returnKbId?: string | null) {
     setPreviewDoc(null);
     setChatScopeKbIds(kbIds && kbIds.length > 0 ? kbIds : null);
@@ -325,6 +351,13 @@ export function App() {
     spaces.find((s) => s.kb_id === activeLibraryId) ?? null;
   const returnLibrary =
     spaces.find((s) => s.kb_id === chatReturnKbId) ?? null;
+  const manageableSpaces = spaces.filter(
+    (s) => user.system_role === "admin" || s.user_role === "manager",
+  );
+  const embeddingRemote = Boolean(
+    health?.embedding_backend &&
+      /remote|api|http|openai/i.test(health.embedding_backend),
+  );
 
   return (
     <div className="h-dvh flex overflow-hidden bg-[var(--wv-bg)] text-[var(--wv-ink)]">
@@ -341,6 +374,37 @@ export function App() {
         onOpenSearch={handleOpenSearch}
         onNewChat={() => handleStartNewChat()}
         onOpenLibraries={handleOpenLibrariesHome}
+        onOpenAgents={() => {
+          setPreviewDoc(null);
+          setActiveTab("agents");
+        }}
+        onOpenIntegrations={
+          manageableSpaces.length > 0 || user.system_role === "admin"
+            ? () => {
+                setPreviewDoc(null);
+                setActiveTab("integrations");
+              }
+            : undefined
+        }
+        onOpenJobs={
+          manageableSpaces.length > 0 || user.system_role === "admin"
+            ? () => {
+                setPreviewDoc(null);
+                setActiveTab("jobs");
+              }
+            : undefined
+        }
+        onOpenModels={
+          user.system_role === "admin" ? handleOpenModels : undefined
+        }
+        onOpenEnterprise={
+          user.system_role === "admin"
+            ? () => {
+                setPreviewDoc(null);
+                setActiveTab("enterprise");
+              }
+            : undefined
+        }
         onSelectSession={handleSelectSession}
         onDeleteSession={(id) => void handleDeleteSession(id)}
         onLogout={() => void handleLogout()}
@@ -362,9 +426,19 @@ export function App() {
             <span className="text-[15px] leading-6 font-semibold text-[#101f38] truncate">
               {activeTab === "chat"
                 ? "对话"
-                : activeLibrary
-                  ? activeLibrary.name
-                  : "知识库"}
+                : activeTab === "agents"
+                  ? "业务助手"
+                  : activeTab === "integrations"
+                    ? "数据源与渠道"
+                    : activeTab === "jobs"
+                      ? "任务与观测"
+                      : activeTab === "models"
+                        ? "模型设置"
+                        : activeTab === "enterprise"
+                          ? "企业治理"
+                          : activeLibrary
+                            ? activeLibrary.name
+                            : "知识库"}
             </span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -388,11 +462,64 @@ export function App() {
         </header>
 
         <div className="flex-1 flex min-w-0 min-h-0 overflow-hidden">
-          {activeTab === "libraries" ? (
+          {activeTab === "agents" ? (
+            <Suspense
+              fallback={
+                <div className="flex-1 flex items-center justify-center wv-meta">
+                  正在加载业务助手…
+                </div>
+              }
+            >
+              <AgentsPage user={user} spaces={spaces} />
+            </Suspense>
+          ) : activeTab === "integrations" ? (
+            <Suspense
+              fallback={
+                <div className="flex-1 flex items-center justify-center wv-meta">
+                  正在加载数据源与渠道…
+                </div>
+              }
+            >
+              <IntegrationsPage user={user} spaces={spaces} />
+            </Suspense>
+          ) : activeTab === "jobs" ? (
+            <Suspense
+              fallback={
+                <div className="flex-1 flex items-center justify-center wv-meta">
+                  正在加载任务与观测…
+                </div>
+              }
+            >
+              <JobsOpsPage user={user} spaces={spaces} />
+            </Suspense>
+          ) : activeTab === "enterprise" ? (
+            <Suspense
+              fallback={
+                <div className="flex-1 flex items-center justify-center wv-meta">
+                  正在加载企业治理…
+                </div>
+              }
+            >
+              <EnterprisePage
+                user={user}
+                spaces={spaces}
+                onSpacesChanged={loadWorkspaceMeta}
+              />
+            </Suspense>
+          ) : activeTab === "models" ? (
+            <ModelSettingsPage
+              user={user}
+              onBackLibraries={handleOpenLibrariesHome}
+              onSettingsChanged={loadWorkspaceMeta}
+            />
+          ) : activeTab === "libraries" ? (
             activeLibrary ? (
               <LibraryDetail
                 user={user}
                 space={activeLibrary}
+                manageableSpaces={manageableSpaces}
+                embeddingRemote={embeddingRemote}
+                modelConfigured={Boolean(health?.llm_configured)}
                 initialOpenImport={autoOpenImportKbId === activeLibrary.kb_id}
                 viewState={libraryStates[activeLibrary.kb_id] ?? DEFAULT_LIB_VIEW}
                 onViewStateChange={(next) =>
@@ -438,6 +565,13 @@ export function App() {
               returnLibrary={returnLibrary}
               onActiveSessionChange={setActiveSessionId}
               onReturnToLibrary={(kbId) => handleOpenLibrary(kbId, false)}
+              onWikiDraft={(kbId, pageId) => {
+                setLibraryStates(prev => ({
+                  ...prev,
+                  [kbId]: { ...(prev[kbId] ?? DEFAULT_LIB_VIEW), subTab: "wiki", wikiPageId: pageId },
+                }));
+                handleOpenLibrary(kbId);
+              }}
               onAddDocumentsToLibrary={(kbId) => handleOpenLibrary(kbId, true)}
               onOpenLibrariesHome={handleOpenLibrariesHome}
               onSessionsChanged={refreshSessions}

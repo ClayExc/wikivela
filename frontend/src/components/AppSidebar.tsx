@@ -1,11 +1,16 @@
 import { useMemo, useState } from "react";
 import {
+  Activity,
   BookMarked,
+  Bot,
+  Database,
   LogOut,
   MessageSquarePlus,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   X,
 } from "lucide-react";
@@ -15,7 +20,14 @@ import { BrandMark } from "./BrandMark";
 
 interface AppSidebarProps {
   user: UserProfile;
-  activeView: "libraries" | "chat";
+  activeView:
+    | "libraries"
+    | "chat"
+    | "agents"
+    | "integrations"
+    | "jobs"
+    | "models"
+    | "enterprise";
   spacesCount: number;
   sessions: SessionSummary[];
   activeSessionId: string | null;
@@ -26,6 +38,11 @@ interface AppSidebarProps {
   onOpenSearch: (triggerEl?: HTMLElement | null) => void;
   onNewChat: () => void;
   onOpenLibraries: () => void;
+  onOpenAgents?: () => void;
+  onOpenIntegrations?: () => void;
+  onOpenJobs?: () => void;
+  onOpenModels?: () => void;
+  onOpenEnterprise?: () => void;
   onSelectSession: (sessionId: string) => void;
   onDeleteSession: (sessionId: string) => void;
   onLogout: () => void;
@@ -44,11 +61,17 @@ export function AppSidebar({
   onOpenSearch,
   onNewChat,
   onOpenLibraries,
+  onOpenAgents,
+  onOpenIntegrations,
+  onOpenJobs,
+  onOpenModels,
+  onOpenEnterprise,
   onSelectSession,
   onDeleteSession,
   onLogout,
 }: AppSidebarProps) {
   const [sessionFilter, setSessionFilter] = useState("");
+  const isAdmin = user.system_role === "admin";
   const initial = (user.display_name || user.username || "用").slice(0, 1);
   const shortcutLabel = useMemo(() => (isMacPlatform() ? "⌘K" : "Ctrl K"), []);
   const isFreshChat = activeView === "chat" && !activeSessionId;
@@ -164,6 +187,141 @@ export function AppSidebar({
               <span className="wv-meta tabular-nums">{spacesCount}</span>
             )}
           </button>
+
+          {onOpenAgents && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenAgents();
+                if (isMobileDrawer) onCloseMobile();
+              }}
+              aria-current={activeView === "agents" ? "page" : undefined}
+              className={`w-full min-h-[40px] flex items-center justify-between rounded-xl px-3 py-2 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] transition-colors cursor-pointer ${
+                activeView === "agents"
+                  ? "bg-[var(--wv-accent-soft)] text-[var(--wv-accent)] font-medium"
+                  : "text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)]"
+              }`}
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <Bot
+                  className={`w-4 h-4 shrink-0 ${
+                    activeView === "agents"
+                      ? "text-[var(--wv-accent)]"
+                      : "text-[var(--wv-ink-muted)]"
+                  }`}
+                />
+                业务助手
+              </span>
+            </button>
+          )}
+
+          {onOpenIntegrations && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenIntegrations();
+                if (isMobileDrawer) onCloseMobile();
+              }}
+              aria-current={activeView === "integrations" ? "page" : undefined}
+              className={`w-full min-h-[40px] flex items-center justify-between rounded-xl px-3 py-2 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] transition-colors cursor-pointer ${
+                activeView === "integrations"
+                  ? "bg-[var(--wv-accent-soft)] text-[var(--wv-accent)] font-medium"
+                  : "text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)]"
+              }`}
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <Database
+                  className={`w-4 h-4 shrink-0 ${
+                    activeView === "integrations"
+                      ? "text-[var(--wv-accent)]"
+                      : "text-[var(--wv-ink-muted)]"
+                  }`}
+                />
+                数据源与渠道
+              </span>
+            </button>
+          )}
+
+          {onOpenJobs && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenJobs();
+                if (isMobileDrawer) onCloseMobile();
+              }}
+              aria-current={activeView === "jobs" ? "page" : undefined}
+              className={`w-full min-h-[40px] flex items-center justify-between rounded-xl px-3 py-2 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] transition-colors cursor-pointer ${
+                activeView === "jobs"
+                  ? "bg-[var(--wv-accent-soft)] text-[var(--wv-accent)] font-medium"
+                  : "text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)]"
+              }`}
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <Activity
+                  className={`w-4 h-4 shrink-0 ${
+                    activeView === "jobs"
+                      ? "text-[var(--wv-accent)]"
+                      : "text-[var(--wv-ink-muted)]"
+                  }`}
+                />
+                任务与观测
+              </span>
+            </button>
+          )}
+
+          {isAdmin && onOpenModels && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenModels();
+                if (isMobileDrawer) onCloseMobile();
+              }}
+              aria-current={activeView === "models" ? "page" : undefined}
+              className={`w-full min-h-[40px] flex items-center justify-between rounded-xl px-3 py-2 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] transition-colors cursor-pointer ${
+                activeView === "models"
+                  ? "bg-[var(--wv-accent-soft)] text-[var(--wv-accent)] font-medium"
+                  : "text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)]"
+              }`}
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <SlidersHorizontal
+                  className={`w-4 h-4 shrink-0 ${
+                    activeView === "models"
+                      ? "text-[var(--wv-accent)]"
+                      : "text-[var(--wv-ink-muted)]"
+                  }`}
+                />
+                模型设置
+              </span>
+            </button>
+          )}
+
+          {isAdmin && onOpenEnterprise && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenEnterprise();
+                if (isMobileDrawer) onCloseMobile();
+              }}
+              aria-current={activeView === "enterprise" ? "page" : undefined}
+              className={`w-full min-h-[40px] flex items-center justify-between rounded-xl px-3 py-2 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] transition-colors cursor-pointer ${
+                activeView === "enterprise"
+                  ? "bg-[var(--wv-accent-soft)] text-[var(--wv-accent)] font-medium"
+                  : "text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)]"
+              }`}
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <ShieldCheck
+                  className={`w-4 h-4 shrink-0 ${
+                    activeView === "enterprise"
+                      ? "text-[var(--wv-accent)]"
+                      : "text-[var(--wv-ink-muted)]"
+                  }`}
+                />
+                企业治理
+              </span>
+            </button>
+          )}
         </div>
 
         <div className="mx-3 border-t border-[var(--wv-border)]" />
@@ -359,6 +517,91 @@ export function AppSidebar({
           >
             <BookMarked className="w-4 h-4" />
           </button>
+
+          {onOpenAgents && (
+            <button
+              type="button"
+              onClick={onOpenAgents}
+              aria-label="业务助手"
+              title="业务助手"
+              aria-current={activeView === "agents" ? "page" : undefined}
+              className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                activeView === "agents"
+                  ? "bg-[var(--wv-accent-soft)] text-[var(--wv-accent)]"
+                  : "text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)]"
+              }`}
+            >
+              <Bot className="w-4 h-4" />
+            </button>
+          )}
+
+          {onOpenIntegrations && (
+            <button
+              type="button"
+              onClick={onOpenIntegrations}
+              aria-label="数据源与渠道"
+              title="数据源与渠道"
+              aria-current={activeView === "integrations" ? "page" : undefined}
+              className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                activeView === "integrations"
+                  ? "bg-[var(--wv-accent-soft)] text-[var(--wv-accent)]"
+                  : "text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)]"
+              }`}
+            >
+              <Database className="w-4 h-4" />
+            </button>
+          )}
+
+          {onOpenJobs && (
+            <button
+              type="button"
+              onClick={onOpenJobs}
+              aria-label="任务与观测"
+              title="任务与观测"
+              aria-current={activeView === "jobs" ? "page" : undefined}
+              className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                activeView === "jobs"
+                  ? "bg-[var(--wv-accent-soft)] text-[var(--wv-accent)]"
+                  : "text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)]"
+              }`}
+            >
+              <Activity className="w-4 h-4" />
+            </button>
+          )}
+
+          {isAdmin && onOpenModels && (
+            <button
+              type="button"
+              onClick={onOpenModels}
+              aria-label="模型设置"
+              title="模型设置"
+              aria-current={activeView === "models" ? "page" : undefined}
+              className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                activeView === "models"
+                  ? "bg-[var(--wv-accent-soft)] text-[var(--wv-accent)]"
+                  : "text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)]"
+              }`}
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </button>
+          )}
+
+          {isAdmin && onOpenEnterprise && (
+            <button
+              type="button"
+              onClick={onOpenEnterprise}
+              aria-label="企业治理"
+              title="企业治理"
+              aria-current={activeView === "enterprise" ? "page" : undefined}
+              className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                activeView === "enterprise"
+                  ? "bg-[var(--wv-accent-soft)] text-[var(--wv-accent)]"
+                  : "text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-hover)] hover:text-[var(--wv-ink)]"
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         <div className="mt-auto flex flex-col items-center gap-2 pt-3 border-t border-[var(--wv-border)] w-full">

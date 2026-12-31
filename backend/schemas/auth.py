@@ -29,6 +29,7 @@ class CreateUserRequest(BaseModel):
 
 class BootstrapStatusResponse(BaseModel):
     initialized: bool
+    sso_providers: list[dict] = Field(default_factory=list)
 
 
 class UserProfile(BaseModel):

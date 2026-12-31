@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRight, RefreshCw, UserPlus } from "lucide-react";
+import { ArrowRight, KeyRound, RefreshCw, UserPlus } from "lucide-react";
+import { enterpriseApi, type PublicSsoProvider } from "../features/enterprise/api";
 import { api, ApiError } from "../lib/api";
 import type { UserProfile } from "../types";
 import { BrandMark } from "./BrandMark";
@@ -19,13 +20,19 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
   const [department, setDepartment] = useState("知识管理");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [ssoProviders, setSsoProviders] = useState<PublicSsoProvider[]>([]);
+  const [ssoBusyId, setSsoBusyId] = useState<string | null>(null);
 
   async function checkBootstrap() {
     setCheckingInit(true);
     setStatusError(null);
     try {
-      const status = await api.bootstrapStatus();
+      const status = (await api.bootstrapStatus()) as {
+        initialized: boolean;
+        sso_providers?: PublicSsoProvider[];
+      };
       setInitialized(status.initialized);
+      setSsoProviders(status.sso_providers ?? []);
     } catch {
       setStatusError("无法连接到后端服务，请确认 WikiVela 后端已启动。");
       setInitialized(true);
@@ -36,7 +43,43 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
 
   useEffect(() => {
     void checkBootstrap();
+
+    // 处理 OIDC/OAuth2 回调参数 ?sso_provider=...&code=...&state=...
+    try {
+      const qs = new URLSearchParams(window.location.search);
+      const pid = qs.get("sso_provider");
+      const code = qs.get("code");
+      const state = qs.get("state");
+      if (pid && code && state) {
+        setSubmitting(true);
+        enterpriseApi
+          .completeSsoCallback(pid, code, state)
+          .then((res) => {
+            window.history.replaceState({}, document.title, window.location.pathname);
+            onLoggedIn(res.user);
+          })
+          .catch((err) => {
+            setError(err instanceof ApiError ? err.message : "SSO 登录回调失败");
+          })
+          .finally(() => setSubmitting(false));
+      }
+    } catch {
+      // 忽略测试环境 URL 解析
+    }
   }, []);
+
+  async function handleStartSso(providerId: string) {
+    setError(null);
+    setSsoBusyId(providerId);
+    try {
+      const redirectUri = `${window.location.origin}${window.location.pathname}?sso_provider=${encodeURIComponent(providerId)}`;
+      const res = await enterpriseApi.startSsoAuthorize(providerId, redirectUri);
+      window.location.assign(res.authorize_url);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "发起 SSO 授权失败");
+      setSsoBusyId(null);
+    }
+  }
 
   async function handleLogin(e: FormEvent) {
     e.preventDefault();
@@ -265,6 +308,28 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
                   {submitting ? "正在登录…" : "登录 WikiVela"}
                 </button>
               </form>
+
+              {ssoProviders.length > 0 && (
+                <div className="mt-5 pt-5 border-t border-slate-200 space-y-2.5">
+                  <div className="text-xs text-slate-500 text-center">
+                    或使用企业单点登录（OIDC / OAuth2 PKCE）
+                  </div>
+                  {ssoProviders.map((prov) => (
+                    <button
+                      key={prov.provider_id}
+                      type="button"
+                      disabled={ssoBusyId === prov.provider_id}
+                      onClick={() => void handleStartSso(prov.provider_id)}
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-sm font-medium px-4 py-2.5 transition-colors cursor-pointer"
+                    >
+                      <KeyRound className="w-4 h-4 text-vela-700" />
+                      {ssoBusyId === prov.provider_id
+                        ? "正在跳转身份源…"
+                        : `使用 ${prov.name} 登录`}
+                    </button>
+                  ))}
+                </div>
+              )}
             </>
           )}
         </div>
