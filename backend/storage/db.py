@@ -24,12 +24,15 @@ class Database:
 
     def __init__(self, db_path: Path | str):
         self.db_path = Path(db_path)
+        self._dir_ensured = False
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
         """创建启用外键约束的短连接，并统一提交或回滚事务。"""
 
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        if not self._dir_ensured:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            self._dir_ensured = True
         conn = sqlite3.connect(
             self.db_path,
             timeout=30.0,

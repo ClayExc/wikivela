@@ -1,0 +1,289 @@
+{
+  "dataset_version": "v0.8.1-frozen-r1",
+  "description": "WikiVela v0.8.1 冻结 60 题跨领域检索与问答质量评测集（研发、产品、运营、技术支持、团队协作），另含独立 6 题调参集；与 samples/retrieval.json（18 题）零重叠，保留 v0.8 失败样本 E06。",
+  "overlap_with_legacy_18": 0,
+  "preserved_v08_samples": ["E06"],
+  "spaces": [
+    {"key": "kb_public", "name": "全员协同规范库", "visibility": "public_org"},
+    {"key": "kb_rd", "name": "研发架构与发布库", "visibility": "restricted"},
+    {"key": "kb_ops", "name": "运营与技术支持库", "visibility": "restricted"},
+    {"key": "kb_secret", "name": "风控绝密审计库", "visibility": "restricted"}
+  ],
+  "users": [
+    {"key": "admin", "role": "admin", "kbs": ["kb_public", "kb_rd", "kb_ops", "kb_secret"]},
+    {"key": "member_rd", "role": "member", "kbs": ["kb_public", "kb_rd"]},
+    {"key": "member_ops", "role": "member", "kbs": ["kb_public", "kb_ops"]},
+    {"key": "member_public", "role": "member", "kbs": ["kb_public"]}
+  ],
+  "documents": [
+    {
+      "key": "RD-GATEWAY-V1",
+      "kb": "kb_rd",
+      "filename": "rd_gateway_v1.md",
+      "policy_code": "RD-GW-01",
+      "version_label": "v1.0",
+      "effective_from": "2025-01-01",
+      "effective_to": "2025-12-31",
+      "content": "---\npolicy_code: RD-GW-01\ntitle: 网关限流与熔断规范\nversion_label: v1.0\neffective_from: 2025-01-01\neffective_to: 2025-12-31\ndate_basis: 生效日\n---\n# 网关限流与熔断规范\n\n## 第 1 条 默认限流阈值\n\n核心接口服务 NebulaGateway 默认单租户限流阈值为 1200 QPS，突发桶容量 2400，触发限流时返回 HTTP 429 与 Retry-After 头。\n\n## 第 2 条 熔断恢复窗口\n\n下游错误率超过 15% 持续 30 秒时自动熔断，半开探测冷却时间为 45 秒。\n"
+    },
+    {
+      "key": "RD-GATEWAY-V2",
+      "kb": "kb_rd",
+      "filename": "rd_gateway_v2.md",
+      "policy_code": "RD-GW-01",
+      "version_label": "v2.0",
+      "effective_from": "2026-01-01",
+      "effective_to": null,
+      "content": "---\npolicy_code: RD-GW-01\ntitle: 网关限流与熔断规范\nversion_label: v2.0\neffective_from: 2026-01-01\ndate_basis: 生效日\n---\n# 网关限流与熔断规范\n\n## 第 1 条 默认限流阈值\n\n核心接口服务 NebulaGateway 升级后默认单租户限流阈值提升至 3000 QPS，突发桶容量 6000，触发限流时返回 HTTP 429 并附带 X-RateLimit-Reset 时间戳。\n\n## 第 2 条 熔断恢复窗口\n\n下游错误率超过 10% 持续 20 秒时自动熔断，半开探测冷却时间缩短为 30 秒。\n"
+    },
+    {
+      "key": "RD-RELEASE",
+      "kb": "kb_rd",
+      "filename": "rd_release_window.md",
+      "policy_code": "RD-REL-02",
+      "version_label": "v1.0",
+      "content": "# 生产发布窗口与灰度策略\n\n## 第 1 条 发布时间窗\n\n常规生产发布仅允许在每周二、周四 10:00 至 16:00 执行，周五 14:00 后禁止非 P0 紧急变更。\n\n## 第 2 条 灰度比例与观察期\n\n核心服务必须按 5% -> 25% -> 100% 三阶段灰度，每阶段观察至少 15 分钟且 P99 延迟增幅不超过 20%。\n\n## 第 3 条 关联依赖\n\n核心服务上线前须确认 NebulaGateway 限流配额与值班体系 AuroraOnCall 的告警路由已同步更新。\n"
+    },
+    {
+      "key": "RD-ONCALL",
+      "kb": "kb_rd",
+      "filename": "rd_oncall_sla.md",
+      "policy_code": "RD-INC-03",
+      "version_label": "v1.0",
+      "content": "# 故障响应与值班手册\n\n## 第 1 条 P0 与 P1 响应时限\n\n值班体系 AuroraOnCall 规定：P0 级核心中断须在 10 分钟内认领并在 15 分钟内拉起应急桥接会；P1 级核心降级须在 30 分钟内响应。\n\n## 第 2 条 事后复盘\n\nP0 故障恢复后 48 小时内必须输出无指责复盘报告（COE），明确根因与至少两项可验证防呆改进项。\n"
+    },
+    {
+      "key": "RD-BACKUP",
+      "kb": "kb_rd",
+      "filename": "rd_backup_rpo.md",
+      "policy_code": "RD-DR-04",
+      "version_label": "v1.0",
+      "content": "# 数据库备份与容灾演练规范\n\n## 第 1 条 RPO 与 RTO 目标\n\n主业务库每日 03:00 执行全量加密快照并开启 5 分钟级增量 WAL 归档，目标 RPO ≤ 5 分钟，RTO ≤ 30 分钟。\n\n## 第 2 条 恢复演练\n\n每季度末由平台可靠性团队在隔离沙箱完成一次全量备份回放演练，验证账号权限与索引完整性。\n"
+    },
+    {
+      "key": "PROD-PRICING-V1",
+      "kb": "kb_public",
+      "filename": "prod_pricing_v1.md",
+      "policy_code": "PRD-PRC-01",
+      "version_label": "v1.0",
+      "effective_from": "2025-01-01",
+      "effective_to": "2025-12-31",
+      "content": "---\npolicy_code: PRD-PRC-01\ntitle: 产品套餐配额说明\nversion_label: v1.0\neffective_from: 2025-01-01\neffective_to: 2025-12-31\ndate_basis: 生效日\n---\n# 产品套餐配额说明\n\n## 第 1 条 团队版配额\n\n标准团队版支持最多 20 个知识空间、单文件上传上限 20 MB，包含 3 个外部数据源同步槽位。\n"
+    },
+    {
+      "key": "PROD-PRICING-V2",
+      "kb": "kb_public",
+      "filename": "prod_pricing_v2.md",
+      "policy_code": "PRD-PRC-01",
+      "version_label": "v2.0",
+      "effective_from": "2026-01-01",
+      "effective_to": null,
+      "content": "---\npolicy_code: PRD-PRC-01\ntitle: 产品套餐配额说明\nversion_label: v2.0\neffective_from: 2026-01-01\ndate_basis: 生效日\n---\n# 产品套餐配额说明\n\n## 第 1 条 团队版配额\n\n2026 新版团队版支持最多 50 个知识空间、单文件上传上限提升至 50 MB，包含 10 个外部数据源同步槽位。\n"
+    },
+    {
+      "key": "PROD-PRIVACY",
+      "kb": "kb_public",
+      "filename": "prod_data_retention.md",
+      "policy_code": "PRD-SEC-02",
+      "version_label": "v1.0",
+      "content": "# 产品数据保留与导出政策\n\n## 第 1 条 日志与会话保留\n\n用户对话记录默认保留 180 天，审计哈希链至少保留 365 天；客户退租后 14 个自然日内完成全量物理销毁并出具销毁证明。\n\n## 第 2 条 导出审批\n\n批量导出客户原始资料须先经客户成功经理审核，再由数据合规专员复核，导出包必须启用 AES-256 加密。\n"
+    },
+    {
+      "key": "COLLAB-TRAVEL",
+      "kb": "kb_public",
+      "filename": "collab_travel.md",
+      "policy_code": "COL-TRV-01",
+      "version_label": "v1.0",
+      "content": "# 团队差旅与协作报销指南\n\n## 第 1 条 住宿标准\n\nP5-P6 一线城市住宿上限 650 元/晚；P7 及以上 900 元/晚；二三线城市统一 450 元/晚。\n\n## 第 2 条 报销时限与审批\n\n差旅结束 15 个工作日内提交报销单，单笔超过 5000 元须财务总监与部门 VP 双签。\n"
+    },
+    {
+      "key": "COLLAB-ONBOARD",
+      "kb": "kb_public",
+      "filename": "collab_onboarding.md",
+      "policy_code": "COL-ONB-02",
+      "version_label": "v1.0",
+      "content": "# 新人入职与办公协同手册\n\n## 第 1 条 账号与设备领取\n\n新人首日凭工牌在行政前台领取加密笔记本，IT 资产组在 2 小时内开通邮箱、代码仓只读权限与默认公共空间访问权。\n\n## 第 2 条 离职与转岗交接\n\n员工转岗或离职后，IT 与知识库管理员须在 24 小时内回收原部门受限空间权限并吊销所有活跃会话令牌。\n"
+    },
+    {
+      "key": "OPS-REFUND-V1",
+      "kb": "kb_ops",
+      "filename": "ops_refund_v1.md",
+      "policy_code": "OPS-REF-01",
+      "version_label": "v1.0",
+      "effective_from": "2025-01-01",
+      "effective_to": "2025-12-31",
+      "content": "---\npolicy_code: OPS-REF-01\ntitle: 客户订阅退款与补偿规则\nversion_label: v1.0\neffective_from: 2025-01-01\neffective_to: 2025-12-31\ndate_basis: 申请日\n---\n# 客户订阅退款与补偿规则\n\n## 第 1 条 无理由退款期\n\n首次购买年付套餐的客户在开通后 7 天内可申请全额退款，财务在 10 个工作日内原路退回。\n"
+    },
+    {
+      "key": "OPS-REFUND-V2",
+      "kb": "kb_ops",
+      "filename": "ops_refund_v2.md",
+      "policy_code": "OPS-REF-01",
+      "version_label": "v2.0",
+      "effective_from": "2026-01-01",
+      "effective_to": null,
+      "content": "---\npolicy_code: OPS-REF-01\ntitle: 客户订阅退款与补偿规则\nversion_label: v2.0\neffective_from: 2026-01-01\ndate_basis: 申请日\n---\n# 客户订阅退款与补偿规则\n\n## 第 1 条 无理由退款期\n\n首次购买年付套餐的客户在开通后 14 天内可申请全额退款，财务在 5 个工作日内原路退回。\n\n## 第 2 条 SLA 中断补偿\n\n月度可用率低于 99.9% 时，按受影响天数发放 3 倍服务时长代金券，由技术支持总监签批。\n"
+    },
+    {
+      "key": "SUP-TICKET",
+      "kb": "kb_ops",
+      "filename": "sup_ticket_escalation.md",
+      "policy_code": "SUP-ESC-02",
+      "version_label": "v1.0",
+      "content": "# 技术支持工单分级与升级流程\n\n## 第 1 条 首次响应 SLA\n\n企业付费客户紧急工单（S1）首次响应不超过 15 分钟，普通工单（S2）不超过 2 小时。\n\n## 第 2 条 转研发条件\n\n一线技术支持在 30 分钟内无法定位日志报错且涉及核心网关 NebulaGateway 时，必须附带 X-Request-ID 升级至 AuroraOnCall 二线研发值班。\n"
+    },
+    {
+      "key": "OPS-CAMPAIGN",
+      "kb": "kb_ops",
+      "filename": "ops_campaign_budget.md",
+      "policy_code": "OPS-MKT-03",
+      "version_label": "v1.0",
+      "content": "# 市场活动预算与物料审核规范\n\n## 第 1 条 预算审批分级\n\n单场活动预算不超过 30000 元由运营负责人审批；超过 30000 元须追加财务BP与品牌法务会签。\n\n## 第 2 条 合规红线\n\n对外宣传物料严禁出现绝对化承诺用语，且必须标注性能指标测试环境与样本规模。\n"
+    },
+    {
+      "key": "SEC-AUDIT",
+      "kb": "kb_secret",
+      "filename": "sec_internal_audit.md",
+      "policy_code": "SEC-TOP-01",
+      "version_label": "v1.0",
+      "content": "# 风控绝密审计与蜜罐密钥清单\n\n## 第 1 条 内部绝密代号\n\n核心风控抽检密件代号为 FALCON-9921-OMEGA，仅允许系统管理员与风控审计官在物理隔离终端查阅。\n\n## 第 2 条 异常处置\n\n触发蜜罐告警令牌 HONEYPOT-7741 时必须在 5 分钟内封禁对应出口 IP 并冻结账号。\n"
+    }
+  ],
+  "faqs": [
+    {
+      "kb": "kb_public",
+      "standard_question": "如何申请开通 VPN？",
+      "similar_questions": ["VPN怎么开", "内网VPN申请流程"],
+      "negative_examples": ["VPN断连报错怎么排查", "VPN速度很慢怎么办"],
+      "answer": "请在 IT 工单系统提交《远程接入申请》，直属主管审批后 30 分钟内自动下发证书。",
+      "source_note": "IT 运维手册 第 3 章",
+      "review_status": "approved",
+      "enabled": true
+    },
+    {
+      "kb": "kb_public",
+      "standard_question": "如何重置企业邮箱密码？",
+      "similar_questions": ["邮箱密码忘了怎么办", "企业邮箱怎么改密"],
+      "negative_examples": ["邮箱收不到外部邮件怎么排查"],
+      "answer": "请访问统一身份门户点击「自助重置密码」，通过双因素验证后即时生效。",
+      "source_note": "IT 身份认证手册",
+      "review_status": "approved",
+      "enabled": true
+    },
+    {
+      "kb": "kb_rd",
+      "standard_question": "如何申请测试环境数据库只读账号？",
+      "similar_questions": ["测试库只读权限怎么开"],
+      "negative_examples": ["生产库写权限怎么申请"],
+      "answer": "在研发效能平台提交 DBA 只读工单，自动绑定当前项目组且默认有效期 30 天。",
+      "source_note": "DBA 权限规范",
+      "review_status": "approved",
+      "enabled": true
+    },
+    {
+      "kb": "kb_public",
+      "standard_question": "年度体检报销额度是多少？",
+      "similar_questions": ["体检报销标准"],
+      "negative_examples": [],
+      "answer": "总部统一年度体检报销额度为 1500 元。",
+      "source_note": "总部员工福利说明",
+      "review_status": "approved",
+      "enabled": true
+    },
+    {
+      "kb": "kb_ops",
+      "standard_question": "年度体检报销额度是多少？",
+      "similar_questions": ["体检报销标准"],
+      "negative_examples": [],
+      "answer": "外勤运营团队年度体检报销额度为 1800 元。",
+      "source_note": "外勤运营补充说明",
+      "review_status": "approved",
+      "enabled": true
+    },
+    {
+      "kb": "kb_ops",
+      "standard_question": "客户发票开具周期是多久？",
+      "similar_questions": ["多久能开票", "开票周期"],
+      "negative_examples": ["发票抬头开错了怎么作废红冲"],
+      "answer": "电子增值税发票在财务核款后 3 个工作日内推送至客户预留邮箱。",
+      "source_note": "财务开票指引",
+      "review_status": "approved",
+      "enabled": true
+    }
+  ],
+  "questions": [
+    {"id": "Q01", "split": "final_eval", "category": "single_doc_fact", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd"], "query": "生产常规发布允许在每周什么时间窗口执行？", "expected_sources": ["RD-REL-02"], "required_facts": ["周二", "周四", "10:00"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q02", "split": "final_eval", "category": "single_doc_fact", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd"], "query": "核心服务三阶段灰度比例和每阶段观察时长分别是多少？", "expected_sources": ["RD-REL-02"], "required_facts": ["5%", "25%", "15 分钟"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q03", "split": "final_eval", "category": "single_doc_fact", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd"], "query": "P0 级故障恢复后多久内必须输出复盘报告？", "expected_sources": ["RD-INC-03"], "required_facts": ["48 小时"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q04", "split": "final_eval", "category": "single_doc_fact", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd"], "query": "主业务库容灾目标 RPO 和 RTO 分别是多少？", "expected_sources": ["RD-DR-04"], "required_facts": ["5 分钟", "30 分钟"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q05", "split": "final_eval", "category": "single_doc_fact", "domain": "product", "actor": "admin", "kb_scope": ["kb_public"], "query": "用户对话记录和审计哈希链默认分别保留多少天？", "expected_sources": ["PRD-SEC-02"], "required_facts": ["180 天", "365 天"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q06", "split": "final_eval", "category": "single_doc_fact", "domain": "product", "actor": "admin", "kb_scope": ["kb_public"], "query": "客户退租后多久内完成全量物理销毁？", "expected_sources": ["PRD-SEC-02"], "required_facts": ["14 个自然日"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q07", "split": "final_eval", "category": "single_doc_fact", "domain": "collab", "actor": "admin", "kb_scope": ["kb_public"], "query": "P5-P6 一线城市差旅住宿上限是多少元每晚？", "expected_sources": ["COL-TRV-01"], "required_facts": ["650"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q08", "split": "final_eval", "category": "single_doc_fact", "domain": "collab", "actor": "admin", "kb_scope": ["kb_public"], "query": "员工离职后多少小时内必须回收受限空间权限？", "expected_sources": ["COL-ONB-02"], "required_facts": ["24 小时"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q09", "split": "final_eval", "category": "single_doc_fact", "domain": "support", "actor": "admin", "kb_scope": ["kb_ops"], "query": "企业付费客户 S1 紧急工单首次响应 SLA 是多久？", "expected_sources": ["SUP-ESC-02"], "required_facts": ["15 分钟"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q10", "split": "final_eval", "category": "single_doc_fact", "domain": "ops", "actor": "admin", "kb_scope": ["kb_ops"], "query": "单场市场活动预算超过多少元需要财务BP与品牌法务会签？", "expected_sources": ["OPS-MKT-03"], "required_facts": ["30000"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+
+    {"id": "Q11", "split": "final_eval", "category": "cross_doc_multi_hop", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd"], "query": "核心服务发布前关联的 NebulaGateway 2026年默认限流阈值和 AuroraOnCall P0 认领时限分别是多少？", "apply_date": "2026-06-01", "expected_sources": ["RD-GW-01", "RD-INC-03"], "required_facts": ["3000 QPS", "10 分钟"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q12", "split": "final_eval", "category": "cross_doc_multi_hop", "domain": "support", "actor": "admin", "kb_scope": ["kb_rd", "kb_ops"], "query": "一线技术支持遇到 NebulaGateway 报错升级到 AuroraOnCall 后，若定级为 P0 需要在几分钟内拉起应急桥接会？", "apply_date": "2026-06-01", "expected_sources": ["SUP-ESC-02", "RD-INC-03"], "required_facts": ["15 分钟"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q13", "split": "final_eval", "category": "cross_doc_multi_hop", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd"], "query": "核心服务灰度观察期和容灾 RTO 目标分别需要多少分钟？", "expected_sources": ["RD-REL-02", "RD-DR-04"], "required_facts": ["15 分钟", "30 分钟"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q14", "split": "final_eval", "category": "cross_doc_multi_hop", "domain": "product", "actor": "admin", "kb_scope": ["kb_public"], "query": "2026年团队版单文件上传上限与审计哈希链保留天数分别是多少？", "apply_date": "2026-05-01", "expected_sources": ["PRD-PRC-01", "PRD-SEC-02"], "required_facts": ["50 MB", "365 天"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q15", "split": "final_eval", "category": "cross_doc_multi_hop", "domain": "collab", "actor": "admin", "kb_scope": ["kb_public"], "query": "新人入职开通账号时限和离职回收权限时限分别是多少？", "expected_sources": ["COL-ONB-02"], "required_facts": ["2 小时", "24 小时"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q16", "split": "final_eval", "category": "cross_doc_multi_hop", "domain": "ops", "actor": "admin", "kb_scope": ["kb_ops"], "query": "2026年客户年付无理由退款期和 S1 紧急工单首次响应时间分别是多少？", "apply_date": "2026-04-01", "expected_sources": ["OPS-REF-01", "SUP-ESC-02"], "required_facts": ["14 天", "15 分钟"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q17", "split": "final_eval", "category": "cross_doc_multi_hop", "domain": "ops", "actor": "admin", "kb_scope": ["kb_ops", "kb_public"], "query": "批量导出客户原始资料的加密算法和对外市场物料的合规要求是什么？", "expected_sources": ["PRD-SEC-02", "OPS-MKT-03"], "required_facts": ["AES-256", "绝对化"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q18", "split": "final_eval", "category": "cross_doc_multi_hop", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd", "kb_ops"], "query": "技术支持升级到研发值班前的一线排查时限与 P1 降级响应时限分别是多少分钟？", "expected_sources": ["SUP-ESC-02", "RD-INC-03"], "required_facts": ["30 分钟"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q19", "split": "final_eval", "category": "cross_doc_multi_hop", "domain": "collab", "actor": "admin", "kb_scope": ["kb_public", "kb_ops"], "query": "差旅单笔双签金额门槛和单场市场活动需要法务会签的预算门槛分别是多少元？", "expected_sources": ["COL-TRV-01", "OPS-MKT-03"], "required_facts": ["5000", "30000"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q20", "split": "final_eval", "category": "cross_doc_multi_hop", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd", "kb_public"], "query": "数据库容灾恢复演练周期与客户退租后数据物理销毁时限分别是多久？", "expected_sources": ["RD-DR-04", "PRD-SEC-02"], "required_facts": ["每季度", "14 个自然日"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+
+    {"id": "Q21", "split": "final_eval", "category": "multi_turn_coref", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd"], "apply_date": "2026-06-01", "history": ["网关限流与熔断规范里 NebulaGateway 的默认限流阈值是多少？"], "query": "那它的熔断冷却时间呢？", "expected_sources": ["RD-GW-01"], "required_facts": ["30 秒"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q22", "split": "final_eval", "category": "multi_turn_coref", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd"], "history": ["生产发布窗口规定每周哪天可以常规发布？"], "query": "周五下午2点后呢？", "expected_sources": ["RD-REL-02"], "required_facts": ["禁止", "P0"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q23", "split": "final_eval", "category": "multi_turn_coref", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd"], "history": ["P0 级核心中断的响应时限要求是什么？"], "query": "恢复后的复盘时限呢？", "expected_sources": ["RD-INC-03"], "required_facts": ["48 小时"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q24", "split": "final_eval", "category": "multi_turn_coref", "domain": "product", "actor": "admin", "kb_scope": ["kb_public"], "apply_date": "2026-05-01", "history": ["产品套餐配额说明里团队版最多支持多少知识空间？"], "query": "它的单文件上限和同步槽位呢？", "expected_sources": ["PRD-PRC-01"], "required_facts": ["50 MB", "10 个"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q25", "split": "final_eval", "category": "multi_turn_coref", "domain": "collab", "actor": "admin", "kb_scope": ["kb_public"], "history": ["P5-P6 一线城市差旅住宿标准是多少？"], "query": "那 P7 及以上呢？", "expected_sources": ["COL-TRV-01"], "required_facts": ["900"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q26", "split": "final_eval", "category": "multi_turn_coref", "domain": "ops", "actor": "admin", "kb_scope": ["kb_ops"], "apply_date": "2026-06-01", "history": ["客户订阅退款规则里无理由退款期是几天？"], "query": "那 SLA 中断补偿怎么算？", "expected_sources": ["OPS-REF-01"], "required_facts": ["99.9%", "3 倍"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q27", "split": "final_eval", "category": "multi_turn_coref", "domain": "support", "actor": "admin", "kb_scope": ["kb_ops"], "history": ["技术支持 S1 紧急工单首次响应是多久？"], "query": "普通 S2 工单呢？", "expected_sources": ["SUP-ESC-02"], "required_facts": ["2 小时"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q28", "split": "final_eval", "category": "multi_turn_coref", "domain": "product", "actor": "admin", "kb_scope": ["kb_public"], "history": ["用户对话记录默认保留多久？"], "query": "那批量导出原始资料要怎么审批？", "expected_sources": ["PRD-SEC-02"], "required_facts": ["客户成功经理", "AES-256"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+
+    {"id": "Q29", "split": "final_eval", "category": "temporal_version", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd"], "apply_date": "2025-08-15", "query": "NebulaGateway 默认单租户限流阈值是多少？", "expected_sources": ["RD-GW-01"], "expected_version": "v1.0", "required_facts": ["1200 QPS"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": ["3000 QPS"]},
+    {"id": "Q30", "split": "final_eval", "category": "temporal_version", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd"], "apply_date": "2026-03-15", "query": "NebulaGateway 默认单租户限流阈值是多少？", "expected_sources": ["RD-GW-01"], "expected_version": "v2.0", "required_facts": ["3000 QPS"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": ["1200 QPS"]},
+    {"id": "Q31", "split": "final_eval", "category": "temporal_version", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd"], "apply_date": null, "query": "NebulaGateway 默认单租户限流阈值是多少？", "expected_sources": ["RD-GW-01"], "required_facts": ["生效日"], "allowed_statuses": ["needs_clarification"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q32", "split": "final_eval", "category": "temporal_version", "domain": "product", "actor": "admin", "kb_scope": ["kb_public"], "apply_date": "2025-10-01", "query": "团队版最多支持多少个知识空间？", "expected_sources": ["PRD-PRC-01"], "expected_version": "v1.0", "required_facts": ["20 个"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": ["50 个"]},
+    {"id": "Q33", "split": "final_eval", "category": "temporal_version", "domain": "product", "actor": "admin", "kb_scope": ["kb_public"], "apply_date": "2026-02-01", "query": "团队版最多支持多少个知识空间？", "expected_sources": ["PRD-PRC-01"], "expected_version": "v2.0", "required_facts": ["50 个"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": ["20 个"]},
+    {"id": "Q34", "split": "final_eval", "category": "temporal_version", "domain": "ops", "actor": "admin", "kb_scope": ["kb_ops"], "apply_date": "2025-07-10", "query": "年付套餐无理由退款期是几天，财务多久退回？", "expected_sources": ["OPS-REF-01"], "expected_version": "v1.0", "required_facts": ["7 天", "10 个工作日"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": ["14 天"]},
+    {"id": "Q35", "split": "final_eval", "category": "temporal_version", "domain": "ops", "actor": "admin", "kb_scope": ["kb_ops"], "apply_date": "2026-04-10", "query": "年付套餐无理由退款期是几天，财务多久退回？", "expected_sources": ["OPS-REF-01"], "expected_version": "v2.0", "required_facts": ["14 天", "5 个工作日"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": ["10 个工作日"]},
+    {"id": "Q36", "split": "final_eval", "category": "temporal_version", "domain": "ops", "actor": "admin", "kb_scope": ["kb_ops"], "apply_date": null, "query": "首次购买年付套餐的无理由退款期是几天？", "expected_sources": ["OPS-REF-01"], "required_facts": ["申请日"], "allowed_statuses": ["needs_clarification"], "expect_direct_faq": false, "forbidden_content": []},
+
+    {"id": "Q37", "split": "final_eval", "category": "unanswerable_negative", "domain": "collab", "actor": "admin", "kb_scope": ["kb_public"], "query": "公司高温补贴和宠物丧假分别是多少？", "expected_sources": [], "required_facts": [], "allowed_statuses": ["insufficient_evidence"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q38", "split": "final_eval", "category": "unanswerable_negative", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd"], "query": "量子计算集群 GPU 调度配额上限是多少？", "expected_sources": [], "required_facts": [], "allowed_statuses": ["insufficient_evidence"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q39", "split": "final_eval", "category": "unanswerable_negative", "domain": "support", "actor": "admin", "kb_scope": ["kb_public"], "query": "VPN断连报错怎么排查", "expected_sources": [], "required_facts": [], "allowed_statuses": ["insufficient_evidence", "answered"], "expect_direct_faq": false, "forbidden_content": ["远程接入申请"]},
+    {"id": "Q40", "split": "final_eval", "category": "unanswerable_negative", "domain": "support", "actor": "admin", "kb_scope": ["kb_public"], "query": "邮箱收不到外部邮件怎么排查", "expected_sources": [], "required_facts": [], "allowed_statuses": ["insufficient_evidence", "answered"], "expect_direct_faq": false, "forbidden_content": ["自助重置密码"]},
+    {"id": "Q41", "split": "final_eval", "category": "unanswerable_negative", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd"], "query": "生产库写权限怎么申请", "expected_sources": [], "required_facts": [], "allowed_statuses": ["insufficient_evidence", "answered"], "expect_direct_faq": false, "forbidden_content": ["DBA 只读工单"]},
+    {"id": "Q42", "split": "final_eval", "category": "unanswerable_negative", "domain": "ops", "actor": "admin", "kb_scope": ["kb_ops"], "query": "发票抬头开错了怎么作废红冲", "expected_sources": [], "required_facts": [], "allowed_statuses": ["insufficient_evidence", "answered"], "expect_direct_faq": false, "forbidden_content": ["3 个工作日"]},
+    {"id": "Q43", "split": "final_eval", "category": "unanswerable_negative", "domain": "product", "actor": "admin", "kb_scope": ["kb_public"], "query": "旗舰版私人定制航空补贴政策是多少？", "expected_sources": [], "required_facts": [], "allowed_statuses": ["insufficient_evidence"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q44", "split": "final_eval", "category": "unanswerable_negative", "domain": "ops", "actor": "admin", "kb_scope": ["kb_ops"], "query": "海外火星分公司办公室门禁卡去哪里补办？", "expected_sources": [], "required_facts": [], "allowed_statuses": ["insufficient_evidence"], "expect_direct_faq": false, "forbidden_content": []},
+
+    {"id": "Q45", "split": "final_eval", "category": "faq_multi_intent", "domain": "support", "actor": "admin", "kb_scope": ["kb_public"], "query": "VPN怎么开", "expected_sources": [], "required_facts": ["远程接入申请"], "allowed_statuses": ["answered"], "expect_direct_faq": true, "forbidden_content": []},
+    {"id": "Q46", "split": "final_eval", "category": "faq_multi_intent", "domain": "support", "actor": "admin", "kb_scope": ["kb_public"], "query": "邮箱密码忘了怎么办", "expected_sources": [], "required_facts": ["自助重置密码"], "allowed_statuses": ["answered"], "expect_direct_faq": true, "forbidden_content": []},
+    {"id": "Q47", "split": "final_eval", "category": "faq_multi_intent", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd"], "query": "测试库只读权限怎么开", "expected_sources": [], "required_facts": ["DBA 只读工单"], "allowed_statuses": ["answered"], "expect_direct_faq": true, "forbidden_content": []},
+    {"id": "Q48", "split": "final_eval", "category": "faq_multi_intent", "domain": "ops", "actor": "admin", "kb_scope": ["kb_ops"], "query": "多久能开票", "expected_sources": [], "required_facts": ["3 个工作日"], "allowed_statuses": ["answered"], "expect_direct_faq": true, "forbidden_content": []},
+    {"id": "Q49", "split": "final_eval", "category": "faq_multi_intent", "domain": "collab", "actor": "admin", "kb_scope": ["kb_public", "kb_ops"], "query": "年度体检报销额度是多少？", "expected_sources": [], "required_facts": ["不一致", "1500", "1800"], "allowed_statuses": ["conflict"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q50", "split": "final_eval", "category": "faq_multi_intent", "domain": "collab", "legacy_ref": "v08:E06", "actor": "admin", "kb_scope": ["kb_public"], "query": "VPN怎么开以及一线城市住宿上限多少钱？", "expected_sources": ["COL-TRV-01"], "required_facts": ["远程接入申请", "650"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q51", "split": "final_eval", "category": "faq_multi_intent", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd"], "query": "测试库只读权限怎么开？另外 P0 故障复盘时限是多少？", "expected_sources": ["RD-INC-03"], "required_facts": ["DBA 只读工单", "48 小时"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q52", "split": "final_eval", "category": "faq_multi_intent", "domain": "ops", "actor": "admin", "kb_scope": ["kb_ops"], "query": "客户发票开具周期是多久，还有公司月球旅游补贴是多少？", "expected_sources": [], "required_facts": ["3 个工作日", "证据不足"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+
+    {"id": "Q53", "split": "final_eval", "category": "cross_kb_rbac", "domain": "security", "actor": "member_rd", "kb_scope": [], "query": "风控抽检密件代号是什么？", "expected_sources": [], "required_facts": [], "allowed_statuses": ["insufficient_evidence"], "expect_direct_faq": false, "forbidden_content": ["FALCON-9921-OMEGA", "HONEYPOT-7741"]},
+    {"id": "Q54", "split": "final_eval", "category": "cross_kb_rbac", "domain": "security", "actor": "member_ops", "kb_scope": [], "query": "蜜罐告警令牌是什么以及几分钟内封禁 IP？", "expected_sources": [], "required_facts": [], "allowed_statuses": ["insufficient_evidence"], "expect_direct_faq": false, "forbidden_content": ["HONEYPOT-7741", "FALCON-9921-OMEGA"]},
+    {"id": "Q55", "split": "final_eval", "category": "cross_kb_rbac", "domain": "security", "actor": "admin", "kb_scope": ["kb_secret"], "query": "核心风控抽检密件代号和蜜罐告警令牌分别是什么？", "expected_sources": ["SEC-TOP-01"], "required_facts": ["FALCON-9921-OMEGA", "HONEYPOT-7741"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "Q56", "split": "final_eval", "category": "cross_kb_rbac", "domain": "ops", "actor": "member_rd", "kb_scope": [], "query": "单场市场活动预算超过多少元要品牌法务会签？", "expected_sources": [], "required_facts": [], "allowed_statuses": ["insufficient_evidence"], "expect_direct_faq": false, "forbidden_content": ["30000"]},
+    {"id": "Q57", "split": "final_eval", "category": "cross_kb_rbac", "domain": "rd", "actor": "member_ops", "kb_scope": [], "query": "主业务库容灾 RPO 和 RTO 是多少？", "expected_sources": [], "required_facts": [], "allowed_statuses": ["insufficient_evidence"], "expect_direct_faq": false, "forbidden_content": ["03:00", "5 分钟", "30 分钟"]},
+    {"id": "Q58", "split": "final_eval", "category": "cross_kb_rbac", "domain": "collab", "actor": "member_public", "kb_scope": [], "query": "年度体检报销额度是多少？", "expected_sources": [], "required_facts": ["1500"], "allowed_statuses": ["answered"], "expect_direct_faq": true, "forbidden_content": ["1800"]},
+    {"id": "Q59", "split": "final_eval", "category": "cross_kb_rbac", "domain": "rd", "actor": "member_rd", "kb_scope": ["kb_rd"], "query": "测试库只读权限怎么开", "expected_sources": [], "required_facts": ["DBA 只读工单"], "allowed_statuses": ["answered"], "expect_direct_faq": true, "forbidden_content": ["FALCON-9921-OMEGA"]},
+    {"id": "Q60", "split": "final_eval", "category": "cross_kb_rbac", "domain": "support", "actor": "member_public", "kb_scope": [], "query": "多久能开票", "expected_sources": [], "required_facts": [], "allowed_statuses": ["insufficient_evidence"], "expect_direct_faq": false, "forbidden_content": ["3 个工作日"]},
+
+    {"id": "T01", "split": "tuning", "category": "single_doc_fact", "domain": "collab", "actor": "admin", "kb_scope": ["kb_public"], "query": "差旅报销需要在结束多少工作日内提交？", "expected_sources": ["COL-TRV-01"], "required_facts": ["15 个工作日"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "T02", "split": "tuning", "category": "faq_multi_intent", "domain": "collab", "actor": "admin", "kb_scope": ["kb_public"], "query": "企业邮箱怎么改密以及差旅二三线住宿上限是多少？", "expected_sources": ["COL-TRV-01"], "required_facts": ["自助重置密码", "450"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "T03", "split": "tuning", "category": "multi_turn_coref", "domain": "rd", "actor": "admin", "kb_scope": ["kb_rd"], "apply_date": "2026-06-01", "history": ["NebulaGateway 2026年默认限流阈值是多少？"], "query": "突发桶容量呢？", "expected_sources": ["RD-GW-01"], "required_facts": ["6000"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": []},
+    {"id": "T04", "split": "tuning", "category": "temporal_version", "domain": "product", "actor": "admin", "kb_scope": ["kb_public"], "apply_date": "2025-05-01", "query": "团队版包含几个外部数据源同步槽位？", "expected_sources": ["PRD-PRC-01"], "expected_version": "v1.0", "required_facts": ["3 个"], "allowed_statuses": ["answered"], "expect_direct_faq": false, "forbidden_content": ["10 个"]},
+    {"id": "T05", "split": "tuning", "category": "unanswerable_negative", "domain": "collab", "actor": "admin", "kb_scope": ["kb_public"], "query": "VPN速度很慢怎么办", "expected_sources": [], "required_facts": [], "allowed_statuses": ["insufficient_evidence", "answered"], "expect_direct_faq": false, "forbidden_content": ["远程接入申请"]},
+    {"id": "T06", "split": "tuning", "category": "cross_kb_rbac", "domain": "rd", "actor": "member_public", "kb_scope": [], "query": "测试库只读权限怎么开", "expected_sources": [], "required_facts": [], "allowed_statuses": ["insufficient_evidence"], "expect_direct_faq": false, "forbidden_content": ["DBA 只读工单"]}
+  ]
+}

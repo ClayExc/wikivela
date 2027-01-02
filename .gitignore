@@ -15,12 +15,23 @@ frontend/tsconfig.tsbuildinfo
 
 # Local runtime data & secrets
 .env
+checkout.md
 data/
 logs/
 *.log
 *.db
 *.db-shm
 *.db-wal
+
+# Local-only internal planning, handoff & raw iteration snapshots
+docs/V08_*.md
+docs/V1_FINAL_HANDOFF.md
+docs/v08/
+docs/v081/
+docs/v09/
+docs/v10/
+docs/workspace-images/brand.svg
+docs/workspace-images/capabilities.svg
 
 # IDE / OS
 .idea/

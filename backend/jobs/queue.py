@@ -18,6 +18,7 @@ from typing import Any
 
 from backend.agents.runner import AgentService
 from backend.core.deps import AppContainer
+from backend.core.observability import emit_structured_log, request_id_var
 from backend.core.exceptions import (
     ConflictError,
     ForbiddenError,
@@ -131,6 +132,10 @@ class JobQueueService:
         job_id = f"job_{uuid.uuid4().hex[:12]}"
         now = utc_now_iso()
         next_run = _iso_after(max(0, run_after_sec)) if run_after_sec > 0 else now
+        req_id = request_id_var.get("-")
+        enriched_payload = dict(payload)
+        if req_id and req_id != "-" and "_request_id" not in enriched_payload:
+            enriched_payload["_request_id"] = req_id
         with self.container.db.connect() as conn:
             conn.execute(
                 """
@@ -147,7 +152,7 @@ class JobQueueService:
                     resource_key,
                     kb_id,
                     user.user_id,
-                    json.dumps(payload, ensure_ascii=False),
+                    json.dumps(enriched_payload, ensure_ascii=False),
                     trigger_mode,
                     max(0, int(schedule_interval_sec)),
                     next_run,
@@ -159,7 +164,15 @@ class JobQueueService:
                 ),
             )
             row = conn.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
-        self.record_event(job_id, "enqueue", "info", f"任务已入队（{job_type} · {trigger_mode}）")
+        self.container.metrics.record_job(job_type, "queued")
+        emit_structured_log("job.enqueue", job_id=job_id, job_type=job_type, trigger_mode=trigger_mode)
+        self.record_event(
+            job_id,
+            "enqueue",
+            "info",
+            f"任务已入队（{job_type} · {trigger_mode}）",
+            {"request_id": req_id} if req_id != "-" else None,
+        )
         return self._serialize(row)
 
     def recover_expired_leases(self) -> int:
@@ -336,6 +349,14 @@ class JobQueueService:
                             now,
                         ),
                     )
+            self.container.metrics.record_job(job["job_type"], "succeeded")
+            emit_structured_log(
+                "job.succeeded",
+                job_id=job_id,
+                job_type=job["job_type"],
+                origin_request_id=job["payload"].get("_request_id", "-"),
+                elapsed_ms=elapsed,
+            )
             self.record_event(job_id, "done", "info", "任务执行成功", result, elapsed)
         except Exception as exc:
             elapsed = round((perf_counter() - t0) * 1000, 2)
@@ -343,6 +364,17 @@ class JobQueueService:
             now = utc_now_iso()
             will_retry = job["attempt"] < job["max_attempts"] and job["trigger_mode"] != "immediate"
             backoff_sec = min(300, 15 * (2 ** max(0, job["attempt"] - 1)))
+            self.container.metrics.record_job(
+                job["job_type"], "retry" if will_retry else "failed"
+            )
+            emit_structured_log(
+                "job.failed",
+                job_id=job_id,
+                job_type=job["job_type"],
+                origin_request_id=job["payload"].get("_request_id", "-"),
+                will_retry=will_retry,
+                elapsed_ms=elapsed,
+            )
             with self.container.db.connect() as conn:
                 if will_retry:
                     conn.execute(

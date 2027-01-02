@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.agents.runner import AgentService
 from backend.core.deps import AppContainer, get_container, get_current_user
 from backend.core.exceptions import AppError, ForbiddenError, NotFoundError, ValidationError
+from backend.enterprise.active_reply import ActiveReplyService
 from backend.enterprise.async_ingest import AsyncIngestionService, list_enterprise_formats
 from backend.enterprise.feishu_protocol import feishu_encrypt_event, parse_feishu_event_v2
 from backend.enterprise.migrations import list_migrations
@@ -32,6 +33,7 @@ from backend.enterprise.wecom_protocol import (
     wecom_decrypt,
     wecom_encrypt,
 )
+from backend.integrations.web_crawler import crawl_authorized_site
 from backend.storage.auth_repo import UserRecord
 from backend.storage.db import utc_now_iso
 
@@ -144,6 +146,11 @@ def list_ingestion_batches(
 @router.get("/ingestion/batches/{batch_id}")
 def get_ingestion_batch(batch_id: str, user: User, c: Container):
     return AsyncIngestionService(c).get_batch(user, batch_id)
+
+
+@router.post("/ingestion/batches/{batch_id}/items/{item_id}/retry")
+def retry_ingestion_batch_item(batch_id: str, item_id: str, user: User, c: Container):
+    return AsyncIngestionService(c).retry_failed_item(user, batch_id, item_id)
 
 
 # ------------------------------------------------------------------
@@ -621,3 +628,83 @@ def verify_enterprise_audit(user: User, c: Container):
     if user.system_role != "admin":
         raise ForbiddenError("仅系统管理员可执行审计哈希链校验")
     return verify_audit_chain(c.db)
+
+
+# ------------------------------------------------------------------
+# v0.8 C2: 授权网页站点预读与增量导入
+# ------------------------------------------------------------------
+
+
+class WebImportBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kb_id: str = Field(min_length=1, max_length=64)
+    root_url: str = Field(min_length=1, max_length=500)
+    allowed_prefix: str = Field(default="", max_length=200)
+    max_pages: int = Field(default=10, ge=1, le=30)
+    max_depth: int = Field(default=1, ge=0, le=2)
+    tags: list[str] = Field(default_factory=list, max_length=10)
+    selected_urls: list[str] = Field(default_factory=list, max_length=30)
+
+
+@router.post("/web-import/preview")
+def preview_web_import(body: WebImportBody, user: User, c: Container):
+    from backend.integrations.web_import_service import WebImportService
+
+    return WebImportService(c).preview(
+        user=user,
+        kb_id=body.kb_id,
+        root_url=body.root_url,
+        allowed_prefix=body.allowed_prefix,
+        max_pages=body.max_pages,
+        max_depth=body.max_depth,
+    )
+
+
+@router.post("/web-import/sync")
+def sync_web_import(body: WebImportBody, user: User, c: Container):
+    from backend.integrations.web_import_service import WebImportService
+
+    return WebImportService(c).sync(
+        user=user,
+        kb_id=body.kb_id,
+        root_url=body.root_url,
+        allowed_prefix=body.allowed_prefix,
+        max_pages=body.max_pages,
+        max_depth=body.max_depth,
+        tags=body.tags,
+        selected_urls=body.selected_urls,
+    )
+
+
+# ------------------------------------------------------------------
+# v0.8 C3: 企微与飞书受控主动回复（默认关闭 + 白名单 + 幂等回执）
+# ------------------------------------------------------------------
+
+
+class ActiveReplyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    target_id: str = Field(min_length=1, max_length=120)
+    text: str = Field(min_length=1, max_length=2000)
+    idempotency_key: str = Field(min_length=1, max_length=120)
+    reply_to_message_id: str = Field(default="", max_length=120)
+    dry_run: bool = False
+
+
+@router.post("/channels/{channel_id}/active-reply")
+def trigger_channel_active_reply(
+    channel_id: str, body: ActiveReplyBody, user: User, c: Container
+):
+    return ActiveReplyService(c).send_reply(
+        admin=user,
+        channel_id=channel_id,
+        **body.model_dump(),
+    )
+
+
+@router.get("/channels/active-deliveries")
+def list_channel_active_deliveries(
+    user: User,
+    c: Container,
+    channel_id: str | None = Query(default=None),
+):
+    return {"deliveries": ActiveReplyService(c).list_deliveries(user, channel_id=channel_id)}

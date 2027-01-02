@@ -13,6 +13,9 @@ export interface EnterpriseFormatItem {
 
 export interface EnterpriseFormatsResponse {
   ocr_configured: boolean;
+  ocr_format?: string;
+  vlm_configured?: boolean;
+  sync_vs_async_note?: string;
   ocr_note: string;
   formats: EnterpriseFormatItem[];
 }
@@ -118,6 +121,36 @@ export interface AuditVerifyResult {
   reason: string;
 }
 
+export interface WebImportPreviewPage {
+  url: string;
+  title: string;
+  byte_size: number;
+  content_sha256: string;
+  policy_code?: string;
+  page_status?: "new" | "updated" | "unchanged";
+}
+
+export interface WebImportSyncItem {
+  url: string;
+  title: string;
+  status: "imported" | "updated" | "skipped" | "failed";
+  doc_id: string | null;
+  version_id: string | null;
+  version_label: string | null;
+  content_sha256: string;
+  error: string | null;
+}
+
+export interface WebImportSyncResponse {
+  imported: number;
+  updated?: number;
+  skipped: number;
+  failed?: number;
+  items?: WebImportSyncItem[];
+  errors: Array<{ url: string; reason: string }>;
+  missing_urls?: Array<{ doc_id: string; title: string; url: string }>;
+}
+
 export const enterpriseApi = {
   getFormats(): Promise<EnterpriseFormatsResponse> {
     return requestJson<EnterpriseFormatsResponse>("/api/v1/enterprise/formats");
@@ -147,6 +180,41 @@ export const enterpriseApi = {
     return requestJson<AsyncBatch>(
       `/api/v1/enterprise/ingestion/batches/${encodeURIComponent(batchId)}`,
     );
+  },
+
+  retryBatchItem(batchId: string, itemId: string): Promise<AsyncBatch> {
+    return requestJson<AsyncBatch>(
+      `/api/v1/enterprise/ingestion/batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(itemId)}/retry`,
+      { method: "POST" },
+    );
+  },
+
+  previewWebImport(payload: {
+    kb_id: string;
+    root_url: string;
+    allowed_prefix?: string;
+    max_pages?: number;
+    max_depth?: number;
+  }): Promise<{ pages: WebImportPreviewPage[]; errors: Array<{ url: string; reason: string }> }> {
+    return requestJson("/api/v1/enterprise/web-import/preview", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  syncWebImport(payload: {
+    kb_id: string;
+    root_url: string;
+    allowed_prefix?: string;
+    max_pages?: number;
+    max_depth?: number;
+    tags?: string[];
+    selected_urls?: string[];
+  }): Promise<WebImportSyncResponse> {
+    return requestJson<WebImportSyncResponse>("/api/v1/enterprise/web-import/sync", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   },
 
   listPublicSsoProviders(): Promise<{ providers: PublicSsoProvider[] }> {

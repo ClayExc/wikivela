@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { isMacPlatform } from "../lib/workspaceVisuals";
 import type { SessionSummary, UserProfile } from "../types";
-import { BrandMark } from "./BrandMark";
+import { BrandMark, Wordmark } from "./BrandMark";
 
 interface AppSidebarProps {
   user: UserProfile;
@@ -95,10 +95,7 @@ export function AppSidebar({
             }}
             className="flex items-center gap-2.5 text-left cursor-pointer rounded-lg px-1 py-0.5 hover:bg-[var(--wv-surface-hover)] transition-colors"
           >
-            <BrandMark size={26} />
-            <span className="text-[16px] leading-6 font-semibold tracking-tight text-[#101f38]">
-              WikiVela
-            </span>
+            <Wordmark width={108} />
             <span className="wv-meta text-[var(--wv-accent)] font-medium">
               维拉
             </span>

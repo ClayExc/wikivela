@@ -11,15 +11,21 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass, field, replace
 from typing import Any, Iterator
 
 from backend.core.config import Settings
 from backend.core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from backend.ingestion.markdown_parser import MarkdownParseError, parse_iso_date
+from backend.qa.citation_verifier import verify_answer_claims
 from backend.qa.citations import CitationStreamFilter, validate_citations
+from backend.research.dual_track import build_dual_track_answer
+from backend.research.query_context import resolve_research_query_context
 from backend.qa.llm_client import OpenAICompatibleLLMClient
 from backend.qa.evidence import missing_attribute
+from backend.qa.query_rewriter import maybe_rewrite_query
 from backend.qa.query_understanding import QueryFeatures, analyze_query, followup_scope
 from backend.qa.rule_evaluator import (
     ChecklistItem,
@@ -67,6 +73,15 @@ class PreparedQAPlan:
     clarification_prompt: str | None = None
     missing_topics: list[str] = field(default_factory=list)
     retrieval_trace: dict[str, Any] | None = None
+    faq_match: dict[str, Any] | None = None
+    claim_verifications: list[dict[str, Any]] = field(default_factory=list)
+    dual_track: dict[str, Any] | None = None
+    resolved_context: dict[str, Any] | None = None
+    recipient_user_id: str | None = None
+    recipient_scope_applied: str | None = None
+    as_of_time: str | None = None
+    cache_hit: bool = False
+    source_texts_by_index: dict[int, str] = field(default_factory=dict)
     use_llm: bool = False
     llm_system_prompt: str = ""
     llm_user_prompt: str = ""
@@ -161,11 +176,15 @@ def _check_evidence_grounding(
         ]
         if not matched_terms:
             return features.distinctive_terms[:4]
-        # 若问的是特定专有标记/抽检项且被撤权后只擦边命中“财务/材料”，也明确指出缺失
+        # 若问的是特定专有标记/代号或高特异风控词且授权库无对应内容，诚实拒答（不回显敏感代号）
+        explicit_codes = re.findall(r"\b[A-Z]{2,}(?:-[A-Z0-9]{2,})+\b", features.original_query)
+        missing_codes = [c for c in explicit_codes if c.lower() not in corpus_text]
+        if missing_codes:
+            return ["指定标记对应资料"]
         high_specificity = [
             t
             for t in features.distinctive_terms
-            if t in {"抽检", "标记", "风控", "密件", "专属", "夜宵", "打车", "加班"}
+            if t in {"抽检", "标记", "风控", "密件", "专属", "夜宵", "打车", "加班", "砍单"}
         ]
         if high_specificity and not any(t.lower() in corpus_text for t in high_specificity):
             # 若用户同时明确要一般材料清单，仍可基于公开材料回答；否则判证据不足
@@ -186,6 +205,7 @@ class QAService:
         audit_repo: AuditRepository,
         retriever: HybridRetriever,
         llm_client: OpenAICompatibleLLMClient,
+        reranker: Any | None = None,
     ):
         self.settings = settings
         self.space_repo = space_repo
@@ -194,6 +214,73 @@ class QAService:
         self.audit_repo = audit_repo
         self.retriever = retriever
         self.llm_client = llm_client
+        self.reranker = reranker
+        self._container: Any | None = None
+        self._answer_cache_lock = threading.Lock()
+        self._answer_cache: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
+
+    def invalidate_answer_cache(self, kb_id: str | None = None) -> int:
+        """文档版本切换、更正或权限变更时清除旧问答缓存，防止新旧数据混用或越权复用。"""
+        with self._answer_cache_lock:
+            if not kb_id:
+                n = len(self._answer_cache)
+                self._answer_cache.clear()
+                return n
+            keys = [
+                k for k, v in self._answer_cache.items()
+                if kb_id in (v.get("selected_kb_ids") or ())
+            ]
+            for k in keys:
+                self._answer_cache.pop(k, None)
+            return len(keys)
+
+    def _load_research_meta(self, kb_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """加载授权空间内文档的金融研究元信息（类型、公司、团队、报告期、发布时间、更正状态）。"""
+        if not kb_ids or self._container is None:
+            return {}
+        try:
+            ph = ",".join("?" for _ in kb_ids)
+            with self._container.db.connect() as conn:
+                rows = conn.execute(
+                    f"SELECT * FROM document_research_meta WHERE kb_id IN ({ph})",
+                    list(kb_ids),
+                ).fetchall()
+            return {str(r["doc_id"]): dict(r) for r in rows}
+        except Exception:
+            return {}
+
+    def _resolve_recipient_kbs(
+        self,
+        *,
+        actor: UserRecord,
+        actor_kbs: set[str],
+        recipient_user_id: str | None,
+        recipient_scope: str | None,
+    ) -> tuple[set[str], str | None, bool]:
+        """计算有效授权范围：操作者权限 ∩ 接收方权限；若外发接收方权限未知则阻断。"""
+        if recipient_scope == "external_unknown":
+            return set(), "external_unknown", True
+        if recipient_user_id:
+            if self._container is None:
+                return actor_kbs, recipient_scope or f"user:{recipient_user_id}", False
+            rec = self._container.auth_repo.get_by_id(recipient_user_id)
+            if rec is None or not rec.is_active:
+                raise ForbiddenError("接收方账号不存在或已停用，禁止按该接收方生成答复")
+            rec_kbs = self.space_repo.get_authorized_kb_ids(
+                user_id=rec.user_id, is_admin=(rec.system_role == "admin")
+            )
+            return actor_kbs & rec_kbs, f"recipient:{rec.username}", False
+        return actor_kbs, recipient_scope, False
+
+    def bind_container(self, container: Any) -> None:
+        self._container = container
+
+    def _faq_service(self):
+        if self._container is None:
+            return None
+        from backend.services.faq_service import FaqService
+
+        return FaqService(self._container)
 
     def _authorized_kb_ids(self, user: UserRecord) -> set[str]:
         return self.space_repo.get_authorized_kb_ids(
@@ -246,12 +333,48 @@ class QAService:
 
             citations = msg.get("citations", [])
             meta = msg.get("metadata") or {}
+            faq_meta = meta.get("faq_match")
+            faq_revoked_reason: str | None = None
+            if isinstance(faq_meta, dict):
+                fsvc = self._faq_service()
+                if fsvc is not None:
+                    check_ids: list[str] = []
+                    if faq_meta.get("faq_id"):
+                        check_ids.append(str(faq_meta["faq_id"]))
+                    for sfid in faq_meta.get("sub_faq_ids") or []:
+                        if sfid and str(sfid) not in check_ids:
+                            check_ids.append(str(sfid))
+                    for fid in check_ids:
+                        still_ok, reason = fsvc.check_faq_still_valid(
+                            faq_id=fid,
+                            allowed_kb_ids=authorized_kbs,
+                        )
+                        if not still_ok:
+                            faq_revoked_reason = reason
+                            break
             # 澄清和失败提示也可能带有资料标题，即便没有显式引用。
             scope = set(meta.get("selected_kb_ids", []))
             selected_docs = meta.get("document_ids", [])
-            lost_access = ((not citations or selected_docs) and not scope.issubset(authorized_kbs)) or any(
+            # E2.4: 若历史答复绑定了接收方或引用了已撤回结论，访问历史时同步重验
+            retracted_docs: set[str] = set()
+            if citations and self._container is not None:
+                try:
+                    c_doc_ids = list({c["doc_id"] for c in citations})
+                    ph = ",".join("?" for _ in c_doc_ids)
+                    with self._container.db.connect() as conn:
+                        r_rows = conn.execute(
+                            f"SELECT doc_id FROM document_research_meta WHERE doc_id IN ({ph}) AND correction_status = 'retracted'",
+                            c_doc_ids,
+                        ).fetchall()
+                    retracted_docs = {str(r["doc_id"]) for r in r_rows}
+                except Exception:
+                    retracted_docs = set()
+            lost_access = bool(faq_revoked_reason) or (
+                (not citations or selected_docs) and not scope.issubset(authorized_kbs)
+            ) or any(
                 (cit["kb_id"] not in authorized_kbs)
                 or (cit.get("current_version_status") != "ready")
+                or (cit["doc_id"] in retracted_docs)
                 for cit in citations
             )
             if lost_access:
@@ -260,13 +383,14 @@ class QAService:
                     {
                         "message_id": msg["message_id"],
                         "role": "assistant",
-                        "content": _REDACTION_MESSAGE,
+                        "content": faq_revoked_reason or _REDACTION_MESSAGE,
                         "apply_date": msg.get("apply_date"),
                         "status": "redacted",
                         "response_mode": msg["response_mode"],
                         "redacted": True,
-                        "redaction_reason": "引用资料已撤权或版本已失效",
+                        "redaction_reason": faq_revoked_reason or "引用资料已撤权或版本已失效",
                         "citations": [],
+                        "faq_match": None,
                         "checklist": [],
                         "rule_evaluations": [],
                         "applicable_versions": [],
@@ -308,6 +432,7 @@ class QAService:
                     "redaction_reason": None,
                     "llm_verification_status": meta.get("llm_verification_status"),
                     "citations": clean_citations,
+                    "faq_match": faq_meta if isinstance(faq_meta, dict) else None,
                     "_docs": selected_docs,
                     "_scope": sorted(scope & authorized_kbs) if scope <= authorized_kbs else None,  # 仅供内部追问使用，响应模型不输出
                     "checklist": meta.get("checklist", []),
@@ -502,11 +627,19 @@ class QAService:
         query: str,
         kb_ids: list[str],
         document_ids: list[str] | None = None,
+        folder_id: str | None = None,
         apply_date: str | None,
+        as_of_time: str | None = None,
+        recipient_user_id: str | None = None,
+        recipient_scope: str | None = None,
         session_id: str | None,
         inspect_only: bool = False,
+        enable_faq: bool = True,
+        enable_rerank: bool | None = None,
+        enable_rewrite: bool | None = None,
+        enable_graph: bool | None = None,
     ) -> PreparedQAPlan:
-        """统一准备阶段：实时授权 -> 会话权限复核 -> 版本解析 -> 先过滤后召回 -> 规则核验。"""
+        """统一准备阶段：实时授权（含接收方交集）-> 时点过滤 -> 会话权限复核 -> 版本解析 -> 先过滤后召回 -> 规则与双轨核验。"""
 
         if apply_date is not None and apply_date.strip() != "":
             try:
@@ -516,7 +649,47 @@ class QAService:
         else:
             apply_date = None
 
-        authorized_kb_ids = self._authorized_kb_ids(user)
+        clean_as_of = as_of_time.strip() if as_of_time and as_of_time.strip() else None
+
+        actor_kb_ids = self._authorized_kb_ids(user)
+        authorized_kb_ids, applied_scope_label, unknown_external = self._resolve_recipient_kbs(
+            actor=user,
+            actor_kbs=actor_kb_ids,
+            recipient_user_id=recipient_user_id,
+            recipient_scope=recipient_scope,
+        )
+        if unknown_external:
+            resolved_sid = "" if inspect_only else self.session_repo.ensure_session(
+                session_id=session_id,
+                user_id=user.user_id,
+                title=query,
+                kb_ids=[],
+            )["session_id"]
+            empty_f = analyze_query(
+                query=query,
+                explicit_apply_date=apply_date,
+                authorized_history_turns=[],
+                authorized_versions=[],
+            )
+            return PreparedQAPlan(
+                session_id=resolved_sid,
+                selected_kb_ids=[],
+                features=empty_f,
+                status="needs_clarification",
+                response_mode="retrieval_preview",
+                llm_verification_status=(
+                    "llm_active" if self.llm_client.configured else "unverified_no_llm"
+                ),
+                preview_answer=(
+                    "当前对外答复的**接收方可见权限尚未明确**。为防止内部或受限研报内容误发，"
+                    "系统已拒绝生成含受限内容的对外答复；请先指定接收方账号或明确可见范围后再试。"
+                ),
+                clarification_prompt="请先指定接收方账号或确认接收方可见权限范围",
+                recipient_user_id=recipient_user_id,
+                recipient_scope_applied="external_unknown",
+                as_of_time=clean_as_of,
+            )
+
         if kb_ids:
             requested = list(dict.fromkeys(kb_ids))
             unauthorized = [kb for kb in requested if kb not in authorized_kb_ids]
@@ -527,13 +700,39 @@ class QAService:
                     resource_type="knowledge_base",
                     resource_id=",".join(unauthorized),
                     outcome="forbidden",
+                    detail={"recipient_user_id": recipient_user_id},
                 )
-                raise ForbiddenError("所选知识库包含您当前无权访问的空间，服务端已拒绝该检索请求")
+                raise ForbiddenError("所选知识库包含当前操作者或接收方无权访问的空间，服务端已拒绝该检索请求")
             selected_kb_ids = requested
         else:
             selected_kb_ids = sorted(authorized_kb_ids)
 
         all_versions = self.doc_repo.list_versions_for_kbs(selected_kb_ids)
+        doc_research_meta = self._load_research_meta(selected_kb_ids)
+        if doc_research_meta:
+            filtered_versions: list[dict] = []
+            for v in all_versions:
+                rm = doc_research_meta.get(v["doc_id"])
+                if rm is not None:
+                    # 已撤回结论绝不用于当前答复
+                    if rm.get("correction_status") == "retracted":
+                        continue
+                    # 严格时点隔离：历史问题绝不引用 published_at > as_of_time 的未来资料或点评
+                    pub = str(rm.get("published_at") or "")
+                    if clean_as_of and pub and pub[: len(clean_as_of)] > clean_as_of:
+                        continue
+                filtered_versions.append(v)
+            all_versions = filtered_versions
+        if folder_id and self._container is not None:
+            from backend.services.knowledge_org import KnowledgeOrgService
+
+            org = KnowledgeOrgService(self._container)
+            folder_doc_ids: set[str] = set()
+            for kid in selected_kb_ids:
+                folder_doc_ids.update(
+                    org.get_doc_ids_in_folder(kid, folder_id, include_subfolders=True)
+                )
+            all_versions = [v for v in all_versions if v["doc_id"] in folder_doc_ids]
         selected_docs = sorted(set(document_ids or []))
         if document_ids is not None:
             # 先限制文档，再解析版本、规则与历史。部分失效也不能回退到全库。
@@ -541,6 +740,10 @@ class QAService:
             ready = {v["doc_id"] for v in all_versions if v["index_status"] == "ready"}
             if not selected_docs or ready != set(selected_docs):
                 raise NotFoundError("部分文档已不可用，请重新选择文档")
+        if folder_id and document_ids is None:
+            # 目录约束必须同时用于历史和两条 FAQ 路径。空目录不能退回全库。
+            selected_docs = sorted({v["doc_id"] for v in all_versions if v["index_status"] == "ready"})
+            document_ids = selected_docs
         authorized_history = self._authorized_history_user_turns(
             user=user, session_id=session_id, kb_ids=selected_kb_ids, document_ids=selected_docs
         )
@@ -590,6 +793,120 @@ class QAService:
             authorized_history_turns=authorized_history if focus is None else [],
             authorized_versions=all_versions,
         )
+        # E1.2: 同业对比追问补全公司与报告期（严禁篡改数值、时点与否定条件）
+        known_companies = sorted(
+            {
+                str(rm.get("company") or "").strip()
+                for rm in doc_research_meta.values()
+                if str(rm.get("company") or "").strip()
+            }
+        )
+        doc_company_map = {
+            did: str(rm.get("company") or "").strip()
+            for did, rm in doc_research_meta.items()
+            if str(rm.get("company") or "").strip()
+        }
+        research_ctx = resolve_research_query_context(
+            query=features.original_query,
+            history_turns=authorized_history if focus is None else [],
+            known_companies=known_companies,
+            as_of_time=clean_as_of,
+        )
+        if research_ctx.carried_from_history and research_ctx.effective_query != features.original_query:
+            features = replace(features, effective_query=research_ctx.effective_query)
+        # v0.8 A3: 可选查询改写（默认关闭；仅当显式开启且为歧义短追问时触发，严守数字/日期/专名/否定护栏）
+        rewritten_query: str | None = None
+        rewrite_skipped_reason: str | None = None
+        rewrite_enabled = (
+            bool(enable_rewrite)
+            if enable_rewrite is not None
+            else bool(
+                self.reranker.get_effective_config().get("enable_query_rewrite")
+                if self.reranker is not None
+                else self.settings.enable_query_rewrite
+            )
+        )
+        if focus is None and rewrite_enabled:
+            rw = maybe_rewrite_query(
+                query=features.effective_query,
+                history_turns=authorized_history,
+                llm_client=self.llm_client,
+                enabled=True,
+            )
+            if rw.rewritten:
+                rewritten_query = rw.effective_query
+                features = replace(features, effective_query=rw.effective_query)
+            else:
+                rewrite_skipped_reason = rw.skipped_reason
+
+        # v0.8 A2: FAQ 严格授权与唯一精确直出检查（反例、多意图、限定文件或跨库冲突均禁止误直出）
+        faq_outcome = None
+        fsvc = self._faq_service() if enable_faq and document_ids != [] else None
+        if fsvc is not None and focus != "":
+            try:
+                faq_outcome = fsvc.match_query(
+                    query=features.original_query,
+                    kb_ids=selected_kb_ids,
+                    document_ids=document_ids,
+                )
+            except Exception:
+                faq_outcome = None
+
+        if faq_outcome is not None and faq_outcome.direct_entry is not None:
+            entry = faq_outcome.direct_entry
+            faq_match_payload = {
+                "faq_id": entry["faq_id"],
+                "kb_id": entry["kb_id"],
+                "kb_name": entry["kb_name"],
+                "revision": entry["revision"],
+                "standard_question": entry["standard_question"],
+                "match_type": faq_outcome.match_type,
+                "source_doc_id": entry["source_doc_id"],
+                "source_note": entry["source_note"],
+                "status": "active",
+            }
+            src_suffix = f"\n\n> 来源：FAQ 标准问答「{entry['standard_question']}」（{entry['kb_name']} · 修订 v{entry['revision']}）"
+            if entry["source_note"]:
+                src_suffix += f" · {entry['source_note']}"
+            direct_trace = {
+                "degradation": None,
+                "token_cache_hits": 0,
+                "followup_source": None,
+                "retrieval_mode": "faq_direct",
+                "embedding_backend": self.retriever.embedder.backend_name,
+                "is_neural_embedding": self.retriever.embedder.is_neural,
+                "scoped_kb_ids": selected_kb_ids,
+                "scoped_version_count": len(all_versions),
+                "scoped_chunk_count": 0,
+                "bm25_ms": 0.0,
+                "dense_ms": 0.0,
+                "rerank_ms": 0.0,
+                "total_ms": 0.0,
+                "sparse_backend": self.settings.sparse_backend,
+                "rerank_applied": False,
+                "rerank_model": None,
+                "rewritten_query": rewritten_query,
+                "rewrite_skipped_reason": rewrite_skipped_reason,
+                "faq_match": faq_match_payload,
+                "faq_candidates": faq_outcome.candidates,
+                "candidates": [],
+            }
+            if self._container is not None and getattr(self._container, "metrics", None) is not None:
+                self._container.metrics.record_retrieval("faq_direct", 0.0, cache_hit=True)
+            return PreparedQAPlan(
+                session_id=resolved_session_id,
+                selected_kb_ids=selected_kb_ids,
+                features=features,
+                status="answered",
+                response_mode="faq_direct",
+                llm_verification_status=(
+                    "llm_active" if self.llm_client.configured else "unverified_no_llm"
+                ),
+                preview_answer=entry["answer"] + src_suffix,
+                faq_match=faq_match_payload,
+                retrieval_trace=direct_trace,
+                use_llm=False,
+            )
         if focus == "":
             return PreparedQAPlan(
                 session_id=resolved_session_id,
@@ -665,9 +982,79 @@ class QAService:
         scoped_rules = self.doc_repo.get_rules_by_version_ids(
             resolution.active_version_ids, confirmed_only=True
         )
-        trace: RetrievalTrace = self.retriever.retrieve(
-            query=features.effective_query, scoped_chunks=scoped_chunks
+        active_reranker = None if enable_rerank is False else self.reranker
+
+        # v0.8.1 A2: 复合多意图问句按子问题分别检索 FAQ 与授权资料，逐项引用，证据不足部分单独提示
+        from backend.services.faq_service import (
+            is_multi_intent_query,
+            split_multi_intent_query,
         )
+
+        sub_queries = (
+            split_multi_intent_query(features.original_query)
+            if focus is None and is_multi_intent_query(features.original_query)
+            else []
+        )
+        if len(sub_queries) >= 2:
+            multi_plan = self._prepare_multi_intent_plan(
+                resolved_session_id=resolved_session_id,
+                selected_kb_ids=selected_kb_ids,
+                document_ids=document_ids,
+                features=features,
+                all_versions=all_versions,
+                resolution=resolution,
+                scoped_chunks=scoped_chunks,
+                sub_queries=sub_queries,
+                fsvc=fsvc,
+                active_reranker=active_reranker,
+                rewritten_query=rewritten_query,
+                rewrite_skipped_reason=rewrite_skipped_reason,
+                inspect_only=inspect_only,
+            )
+            if multi_plan is not None:
+                return multi_plan
+
+        fts5_cands = None
+        if self.settings.sparse_backend == "fts5" and self.doc_repo.has_fts5:
+            from backend.retrieval.hybrid_retriever import tokenize_for_bm25
+
+            fts5_cands = self.doc_repo.search_fts5_chunk_ids(
+                tokenize_for_bm25(features.effective_query),
+                resolution.active_version_ids,
+                limit=max(60, self.settings.retrieve_top_k * 5),
+            )
+        graph_enabled = (
+            bool(enable_graph)
+            if enable_graph is not None
+            else bool(self.settings.enable_graph_retrieval)
+        )
+        graph_exp = None
+        if graph_enabled and self._container is not None and resolution.active_version_ids:
+            from backend.services.knowledge_graph import KnowledgeGraphService
+
+            graph_exp = KnowledgeGraphService(self._container).expand_authorized_chunks(
+                query=features.effective_query,
+                authorized_kb_ids=selected_kb_ids,
+                active_version_ids=resolution.active_version_ids,
+            )
+        trace: RetrievalTrace = self.retriever.retrieve(
+            query=features.effective_query,
+            scoped_chunks=scoped_chunks,
+            sparse_backend=self.settings.sparse_backend,
+            fts5_candidate_ids=fts5_cands,
+            reranker=active_reranker,
+            graph_chunk_scores=(
+                graph_exp.chunk_scores if graph_exp and not graph_exp.degraded else None
+            ),
+            group_entities=research_ctx.companies if research_ctx.is_peer_comparison else None,
+            chunk_entity_map=doc_company_map or None,
+        )
+        if self._container is not None and getattr(self._container, "metrics", None) is not None:
+            self._container.metrics.record_retrieval(
+                trace.retrieval_mode,
+                trace.total_ms / 1000.0,
+                cache_hit=(trace.reused_version_count > 0 and trace.rebuilt_version_count == 0),
+            )
         selected = list(trace.selected)
 
         # 确定相关规则范围：
@@ -698,7 +1085,7 @@ class QAService:
             has_matched_rule=bool(rule_summary.evaluations),
         )
         if (not missing_topics and not rule_summary.evaluations and not rule_summary.needs_date_clarification
-                and not trace.is_neural_embedding and not self.llm_client.configured):
+                and not trace.is_neural_embedding):
             missing_topics = missing_attribute(features, [
                 f"{item.chunk.doc_title} {item.chunk.section_path} {item.chunk.parent_content}"
                 for item in selected
@@ -738,6 +1125,26 @@ class QAService:
                         clarification_versions=ver_items,
                     )
 
+        faq_cands_list = faq_outcome.candidates if faq_outcome is not None else []
+        faq_conflict_info = (
+            {
+                "match_type": "conflict_blocked",
+                "reason": faq_outcome.blocked_reason,
+                "entries": [
+                    {
+                        "faq_id": e["faq_id"],
+                        "kb_id": e["kb_id"],
+                        "kb_name": e["kb_name"],
+                        "revision": e["revision"],
+                        "standard_question": e["standard_question"],
+                        "answer": e["answer"],
+                    }
+                    for e in faq_outcome.conflict_entries
+                ],
+            }
+            if faq_outcome is not None and faq_outcome.match_type == "conflict_blocked"
+            else None
+        )
         trace_view = {
             "degradation": trace.degradation,
             "token_cache_hits": trace.token_cache_hits,
@@ -750,7 +1157,27 @@ class QAService:
             "scoped_chunk_count": trace.scoped_chunk_count,
             "bm25_ms": trace.bm25_ms,
             "dense_ms": trace.dense_ms,
+            "rerank_ms": trace.rerank_ms,
             "total_ms": trace.total_ms,
+            "sparse_backend": trace.sparse_backend,
+            "rerank_applied": trace.rerank_applied,
+            "rerank_model": trace.rerank_model,
+            "ranking_source": trace.ranking_source,
+            "rerank_called": trace.rerank_called,
+            "rerank_fallback_reason": trace.rerank_fallback_reason,
+            "recall_top_ids": trace.recall_top_ids,
+            "rerank_top_ids": trace.rerank_top_ids,
+            "covered_entities": trace.covered_entities,
+            "missing_entities": trace.missing_entities,
+            "table_scope_warnings": trace.table_scope_warnings,
+            "rewritten_query": rewritten_query,
+            "rewrite_skipped_reason": rewrite_skipped_reason,
+            "graph_applied": bool(graph_exp and graph_exp.chunk_scores and not graph_exp.degraded),
+            "graph_ms": graph_exp.elapsed_ms if graph_exp else 0.0,
+            "graph_seed_entities": graph_exp.seed_entities if graph_exp else [],
+            "graph_hops": graph_exp.hop_chains if graph_exp else [],
+            "faq_match": faq_conflict_info,
+            "faq_candidates": faq_cands_list,
             "candidates": [
                 {
                     "chunk_id": cand.chunk.chunk_id,
@@ -773,11 +1200,50 @@ class QAService:
                     if cand.dense_score is not None
                     else None,
                     "rrf_score": round(cand.rrf_score, 6),
+                    "initial_rank": cand.initial_rank,
+                    "rerank_score": cand.rerank_score,
                     "final_rank": cand.final_rank,
                 }
                 for cand in (trace.candidates if inspect_only else trace.candidates[:8])
             ],
         }
+
+        # 若存在跨库冲突 FAQ，优先明确提示冲突（禁止误直出或误判为证据不足）
+        if faq_conflict_info is not None and (not selected or missing_topics):
+            lines = [
+                "在多个已授权知识库中检索到**内容不一致的 FAQ 答案**，为防误答未直接给出单一结论，请结合具体部门/来源确认："
+            ]
+            for ce in faq_conflict_info["entries"]:
+                lines.append(
+                    f"- **{ce['kb_name']}**（FAQ 修订 v{ce['revision']} · {ce['standard_question']}）：{ce['answer']}"
+                )
+            return PreparedQAPlan(
+                session_id=resolved_session_id,
+                selected_kb_ids=selected_kb_ids,
+                features=features,
+                status="conflict",
+                response_mode="retrieval_preview",
+                llm_verification_status=(
+                    "llm_active" if self.llm_client.configured else "unverified_no_llm"
+                ),
+                preview_answer="\n".join(lines),
+                faq_match=faq_conflict_info,
+                retrieval_trace=trace_view,
+            )
+
+        # 若命中候选 FAQ（如多意图问句降级候选）且文档正文已召回相关片段，纳入候选 FAQ 共同核验，避免误拒
+        if missing_topics and faq_cands_list and selected:
+            faq_text = "\n".join(
+                f"{fc.get('standard_question', '')} {fc.get('answer', '')}"
+                for fc in faq_cands_list
+            ).lower()
+            doc_text = "\n".join(
+                f"{item.chunk.doc_title} {item.chunk.section_path} {item.chunk.parent_content}"
+                for item in selected
+            ).lower()
+            combined = doc_text + "\n" + faq_text
+            if all(t.lower() in combined for t in missing_topics):
+                missing_topics = []
 
         # Q1-2：先拦截证据不足，再处理多版本缺日期追问（Q1-1）
         if missing_topics:
@@ -806,6 +1272,9 @@ class QAService:
                 ),
                 preview_answer=insuff_answer,
                 missing_topics=missing_topics,
+                recipient_user_id=recipient_user_id,
+                recipient_scope_applied=applied_scope_label,
+                as_of_time=clean_as_of,
                 retrieval_trace=trace_view,
             )
 
@@ -836,6 +1305,9 @@ class QAService:
                 ),
                 preview_answer=clarify_answer,
                 clarification_prompt=f"请补充【{rule_summary.clarification_date_basis}】以确定适用版本",
+                recipient_user_id=recipient_user_id,
+                recipient_scope_applied=applied_scope_label,
+                as_of_time=clean_as_of,
                 retrieval_trace=trace_view,
             )
 
@@ -915,18 +1387,51 @@ class QAService:
         ]
 
         status = "conflict" if rule_summary.has_conflict else "answered"
-        preview_answer = self._compose_preview_answer(
-            features=features,
-            status=status,
-            citations=citations,
-            rule_summary=rule_summary,
-            rule_eval_views=rule_eval_views,
-            checklist_views=checklist_views,
-            selected=selected,
-            unavailable_versions=[],
-            expired_versions=[],
-            missing_topics=[],
+        dual_track_res = (
+            build_dual_track_answer(
+                selected=selected,
+                citations=citations,
+                doc_research_meta=doc_research_meta,
+                target_companies=research_ctx.companies,
+                is_peer_comparison=research_ctx.is_peer_comparison,
+                table_warnings=trace.table_scope_warnings,
+            )
+            if status == "answered" and doc_research_meta
+            else None
         )
+        if dual_track_res is not None and dual_track_res.triggered:
+            preview_answer = dual_track_res.formatted_answer
+        else:
+            preview_answer = self._compose_preview_answer(
+                features=features,
+                status=status,
+                citations=citations,
+                rule_summary=rule_summary,
+                rule_eval_views=rule_eval_views,
+                checklist_views=checklist_views,
+                selected=selected,
+                unavailable_versions=[],
+                expired_versions=[],
+                missing_topics=[],
+            )
+            if trace.table_scope_warnings and status == "answered":
+                preview_answer += "\n\n> **口径核对提示**：" + "；".join(trace.table_scope_warnings)
+            if trace.missing_entities and status == "answered":
+                preview_answer += (
+                    f"\n\n> **同业覆盖提示**：当前授权范围内未找到「{'、'.join(trace.missing_entities)}」的可用资料，仅展示已授权企业数据。"
+                )
+        if faq_cands_list and status == "answered":
+            cand_lines = [
+                f"- **{fc['standard_question']}**（{fc.get('kb_name', '')} · FAQ 候选）：{fc['answer']}"
+                for fc in faq_cands_list[:2]
+            ]
+            preview_answer += "\n\n**相关 FAQ 候选参考**（非唯一精确命中，仅供结合正文核对）：\n" + "\n".join(cand_lines)
+
+        source_texts_by_index = {
+            c["citation_index"]: chunk_by_id[c["chunk_id"]].parent_content
+            for c in citations
+            if c["chunk_id"] in chunk_by_id
+        }
 
         # 若显式配置了真实大模型，构造严格受限的 Prompt；否则诚实标记 retrieval_preview
         use_llm = self.llm_client.configured and status in {"answered", "conflict"}
@@ -972,6 +1477,12 @@ class QAService:
             applicable_versions=applicable_versions,
             unavailable_versions=[],
             retrieval_trace=trace_view,
+            dual_track=dual_track_res.to_dict() if dual_track_res and dual_track_res.triggered else None,
+            resolved_context=research_ctx.to_dict() if (research_ctx.companies or research_ctx.reporting_periods or research_ctx.carried_from_history) else None,
+            recipient_user_id=recipient_user_id,
+            recipient_scope_applied=applied_scope_label,
+            as_of_time=clean_as_of,
+            source_texts_by_index=source_texts_by_index,
             use_llm=use_llm,
             llm_system_prompt=system_prompt,
             llm_user_prompt=user_prompt,
@@ -990,6 +1501,16 @@ class QAService:
 
         validated = validate_citations(final_answer, len(plan.citations))
         clean_answer = validated.answer
+        claim_verifications: list[dict[str, Any]] = []
+        if plan.status in {"answered", "conflict"} and plan.response_mode != "faq_direct":
+            ver_rep = verify_answer_claims(
+                answer=clean_answer,
+                citations=plan.citations,
+                source_texts_by_index=plan.source_texts_by_index,
+                annotate_missing=(response_mode == "llm_grounded"),
+            )
+            clean_answer = ver_rep.verified_answer
+            claim_verifications = [c.to_dict() for c in ver_rep.claims]
         metadata = {
             "selected_kb_ids": plan.selected_kb_ids,
             "document_ids": plan.document_ids,
@@ -1000,6 +1521,12 @@ class QAService:
             "llm_verification_status": llm_verification_status,
             "date_source": plan.features.date_source,
             "missing_topics": plan.missing_topics,
+            "faq_match": plan.faq_match,
+            "claim_verifications": claim_verifications,
+            "dual_track": plan.dual_track,
+            "recipient_user_id": plan.recipient_user_id,
+            "recipient_scope_applied": plan.recipient_scope_applied,
+            "as_of_time": plan.as_of_time,
         }
         _, asst_msg_id = self.session_repo.append_exchange(
             session_id=plan.session_id,
@@ -1023,6 +1550,8 @@ class QAService:
                 "citation_count": len(plan.citations),
                 "citations_removed": validated.invalid,
                 "has_apply_date": plan.features.apply_date is not None,
+                "as_of_time": plan.as_of_time,
+                "recipient_scope_applied": plan.recipient_scope_applied,
             },
         )
         return {
@@ -1039,10 +1568,304 @@ class QAService:
             "rule_evaluations": plan.rule_evaluations,
             "checklist": plan.checklist,
             "citations": plan.citations,
+            "faq_match": plan.faq_match,
             "clarification_prompt": plan.clarification_prompt,
             "missing_topics": plan.missing_topics,
+            "claim_verifications": claim_verifications,
+            "dual_track": plan.dual_track,
+            "resolved_context": plan.resolved_context,
+            "recipient_scope_applied": plan.recipient_scope_applied,
+            "as_of_time": plan.as_of_time,
+            "cache_hit": plan.cache_hit,
             "retrieval_trace": plan.retrieval_trace,
         }
+
+    def _prepare_multi_intent_plan(
+        self,
+        *,
+        resolved_session_id: str,
+        selected_kb_ids: list[str],
+        document_ids: list[str] | None,
+        features: QueryFeatures,
+        all_versions: list[dict],
+        resolution: VersionResolution,
+        scoped_chunks: list[ChunkRow] | Any,
+        sub_queries: list[str],
+        fsvc: Any,
+        active_reranker: Any,
+        rewritten_query: str | None,
+        rewrite_skipped_reason: str | None,
+        inspect_only: bool = False,
+    ) -> PreparedQAPlan | None:
+        """复合多意图分拆：逐子问题分别匹配授权 FAQ 与资料片段，逐项引用并单独提示不足部分。"""
+        ordered_chunks: list[ChunkRow] = []
+        seen_chunk_ids: set[str] = set()
+        sub_results: list[dict[str, Any]] = []
+        sub_faq_entries: list[dict[str, Any]] = []
+        sub_faq_ids: list[str] = []
+        all_candidates: list[RankedChunk] = []
+        total_bm25_ms = 0.0
+        total_dense_ms = 0.0
+        total_rerank_ms = 0.0
+        total_ms = 0.0
+        any_rerank_applied = False
+        rerank_model: str | None = None
+        degradations: list[str] = []
+
+        for sq in sub_queries:
+            # 1) 先查该子问题的精确授权 FAQ
+            sub_faq = None
+            if fsvc is not None:
+                try:
+                    sub_faq = fsvc.match_query(
+                        query=sq,
+                        kb_ids=selected_kb_ids,
+                        document_ids=document_ids,
+                    )
+                except Exception:
+                    sub_faq = None
+            if sub_faq is not None and sub_faq.direct_entry is not None:
+                entry = sub_faq.direct_entry
+                sub_faq_ids.append(entry["faq_id"])
+                sub_faq_entries.append(
+                    {
+                        "faq_id": entry["faq_id"],
+                        "kb_id": entry["kb_id"],
+                        "kb_name": entry["kb_name"],
+                        "revision": entry["revision"],
+                        "standard_question": entry["standard_question"],
+                        "answer": entry["answer"],
+                        "source_note": entry["source_note"],
+                        "match_type": sub_faq.match_type,
+                    }
+                )
+                sub_results.append({"sub_query": sq, "kind": "faq", "entry": entry})
+                continue
+            if sub_faq is not None and sub_faq.match_type == "conflict_blocked":
+                sub_results.append(
+                    {
+                        "sub_query": sq,
+                        "kind": "conflict",
+                        "entries": sub_faq.conflict_entries,
+                    }
+                )
+                continue
+
+            # 2) 未命中唯一 FAQ -> 在已授权版本内对该子问题独立检索与覆盖度校验
+            sub_feat = analyze_query(
+                query=sq,
+                explicit_apply_date=features.apply_date,
+                authorized_history_turns=[],
+                authorized_versions=all_versions,
+            )
+            sub_trace = self.retriever.retrieve(
+                query=sub_feat.effective_query,
+                scoped_chunks=scoped_chunks,
+                sparse_backend=self.settings.sparse_backend,
+                reranker=active_reranker,
+            )
+            total_bm25_ms += sub_trace.bm25_ms
+            total_dense_ms += sub_trace.dense_ms
+            total_rerank_ms += sub_trace.rerank_ms
+            total_ms += sub_trace.total_ms
+            any_rerank_applied = any_rerank_applied or sub_trace.rerank_applied
+            if sub_trace.rerank_model:
+                rerank_model = sub_trace.rerank_model
+            if sub_trace.degradation and sub_trace.degradation not in degradations:
+                degradations.append(sub_trace.degradation)
+            all_candidates.extend(sub_trace.candidates[:4])
+
+            sub_sel = list(sub_trace.selected[:2])
+            sub_missing = _check_evidence_grounding(
+                features=sub_feat,
+                selected=sub_sel,
+                has_matched_rule=False,
+            )
+            if (
+                not sub_missing
+                and not sub_trace.is_neural_embedding
+                and not self.llm_client.configured
+            ):
+                sub_missing = missing_attribute(
+                    sub_feat,
+                    [
+                        f"{it.chunk.doc_title} {it.chunk.section_path} {it.chunk.parent_content}"
+                        for it in sub_sel
+                    ],
+                )
+            if not sub_sel or sub_missing:
+                sub_results.append(
+                    {
+                        "sub_query": sq,
+                        "kind": "insufficient",
+                        "missing": sub_missing or [sq],
+                    }
+                )
+            else:
+                picked: list[ChunkRow] = []
+                for it in sub_sel:
+                    picked.append(it.chunk)
+                    if it.chunk.chunk_id not in seen_chunk_ids:
+                        seen_chunk_ids.add(it.chunk.chunk_id)
+                        ordered_chunks.append(it.chunk)
+                sub_results.append({"sub_query": sq, "kind": "doc", "chunks": picked})
+
+        answered_parts = [r for r in sub_results if r["kind"] in {"faq", "doc"}]
+        conflict_parts = [r for r in sub_results if r["kind"] == "conflict"]
+        missing_parts = [r for r in sub_results if r["kind"] == "insufficient"]
+
+        citations = [
+            _build_citation_dict(idx, chunk)
+            for idx, chunk in enumerate(ordered_chunks, start=1)
+        ]
+        chunk_to_cit = {c["chunk_id"]: c["citation_index"] for c in citations}
+        cited_version_ids = {c["version_id"] for c in citations}
+        applicable_versions = [
+            _version_brief(v)
+            for v in resolution.active_versions
+            if v["version_id"] in cited_version_ids
+        ]
+
+        faq_match_payload = (
+            {
+                "match_type": "multi_intent_sub_faqs",
+                "sub_faq_ids": sub_faq_ids,
+                "entries": sub_faq_entries,
+                "status": "active",
+            }
+            if sub_faq_ids
+            else None
+        )
+        trace_view = {
+            "degradation": "；".join(degradations) if degradations else None,
+            "token_cache_hits": 0,
+            "followup_source": None,
+            "retrieval_mode": "multi_intent_hybrid",
+            "embedding_backend": self.retriever.embedder.backend_name,
+            "is_neural_embedding": self.retriever.embedder.is_neural,
+            "scoped_kb_ids": selected_kb_ids,
+            "scoped_version_count": len(resolution.active_versions),
+            "scoped_chunk_count": len(scoped_chunks),
+            "bm25_ms": round(total_bm25_ms, 2),
+            "dense_ms": round(total_dense_ms, 2),
+            "rerank_ms": round(total_rerank_ms, 2),
+            "total_ms": round(total_ms, 2),
+            "sparse_backend": self.settings.sparse_backend,
+            "rerank_applied": any_rerank_applied,
+            "rerank_model": rerank_model,
+            "rewritten_query": rewritten_query,
+            "rewrite_skipped_reason": rewrite_skipped_reason,
+            "faq_match": faq_match_payload,
+            "faq_candidates": sub_faq_entries,
+            "sub_queries": sub_queries,
+            "candidates": [
+                {
+                    "chunk_id": cand.chunk.chunk_id,
+                    **(
+                        {
+                            "doc_id": cand.chunk.doc_id,
+                            "version_id": cand.chunk.version_id,
+                            "section_path": cand.chunk.section_path,
+                            "excerpt": cand.chunk.content[:320],
+                        }
+                        if inspect_only
+                        else {}
+                    ),
+                    "doc_title": cand.chunk.doc_title,
+                    "policy_code": cand.chunk.policy_code,
+                    "version_label": cand.chunk.version_label,
+                    "clause_code": cand.chunk.clause_code,
+                    "bm25_rank": cand.bm25_rank,
+                    "bm25_score": round(cand.bm25_score, 4) if cand.bm25_score is not None else None,
+                    "dense_rank": cand.dense_rank,
+                    "dense_score": round(cand.dense_score, 4) if cand.dense_score is not None else None,
+                    "rrf_score": round(cand.rrf_score, 6),
+                    "initial_rank": cand.initial_rank,
+                    "rerank_score": cand.rerank_score,
+                    "final_rank": cand.final_rank,
+                }
+                for cand in all_candidates[:8]
+            ],
+        }
+
+        if not answered_parts and not conflict_parts:
+            all_missing = [m for p in missing_parts for m in p["missing"]][:4]
+            return PreparedQAPlan(
+                session_id=resolved_session_id,
+                selected_kb_ids=selected_kb_ids,
+                features=features,
+                status="insufficient_evidence",
+                response_mode="retrieval_preview",
+                llm_verification_status=(
+                    "llm_active" if self.llm_client.configured else "unverified_no_llm"
+                ),
+                preview_answer=self._compose_preview_answer(
+                    features=features,
+                    status="insufficient_evidence",
+                    citations=[],
+                    rule_summary=RuleEvaluationSummary(),
+                    rule_eval_views=[],
+                    checklist_views=[],
+                    selected=[],
+                    unavailable_versions=[],
+                    expired_versions=[],
+                    missing_topics=all_missing,
+                ),
+                missing_topics=all_missing,
+                retrieval_trace=trace_view,
+            )
+
+        sections = ["已按复合问题拆分为多项并分别核对授权资料："]
+        for idx, sr in enumerate(sub_results, start=1):
+            sq = sr["sub_query"]
+            if sr["kind"] == "faq":
+                ent = sr["entry"]
+                note = f" · {ent['source_note']}" if ent.get("source_note") else ""
+                sections.append(
+                    f"**{idx}. {sq}**\n{ent['answer']}\n> 来源：FAQ 标准问答「{ent['standard_question']}」（{ent['kb_name']} · 修订 v{ent['revision']}{note}）"
+                )
+            elif sr["kind"] == "doc":
+                lines = [f"**{idx}. {sq}**"]
+                for ch in sr["chunks"]:
+                    cidx = chunk_to_cit[ch.chunk_id]
+                    body = " ".join(
+                        ln.strip()
+                        for ln in ch.content.splitlines()
+                        if ln.strip() and not ln.lstrip().startswith("#")
+                    )[:180]
+                    lines.append(
+                        f"- **{ch.doc_title} {ch.version_label}**（第 {ch.line_start}-{ch.line_end} 行）：{body} [{cidx}]"
+                    )
+                sections.append("\n".join(lines))
+            elif sr["kind"] == "conflict":
+                lines = [f"**{idx}. {sq}**（多个已授权知识库 FAQ 答案不一致，未直接采用单一结论）："]
+                for ce in sr["entries"]:
+                    lines.append(f"- **{ce['kb_name']}**：{ce['answer']}")
+                sections.append("\n".join(lines))
+            else:
+                sections.append(
+                    f"**{idx}. {sq}**\n- 证据不足：当前授权资料中未找到关于「{sq}」的直接依据，未予臆测。"
+                )
+
+        status = "conflict" if (conflict_parts and not answered_parts) else "answered"
+        preview_answer = "\n\n".join(sections)
+        return PreparedQAPlan(
+            session_id=resolved_session_id,
+            selected_kb_ids=selected_kb_ids,
+            features=features,
+            status=status,
+            response_mode="retrieval_preview",
+            llm_verification_status=(
+                "llm_active" if self.llm_client.configured else "unverified_no_llm"
+            ),
+            preview_answer=preview_answer,
+            citations=citations,
+            applicable_versions=applicable_versions,
+            faq_match=faq_match_payload,
+            missing_topics=[m for p in missing_parts for m in p["missing"]],
+            retrieval_trace=trace_view,
+            use_llm=False,
+        )
 
     def stream_chat(
         self,
@@ -1051,8 +1874,16 @@ class QAService:
         query: str,
         kb_ids: list[str],
         document_ids: list[str] | None = None,
+        folder_id: str | None = None,
         apply_date: str | None = None,
+        as_of_time: str | None = None,
+        recipient_user_id: str | None = None,
+        recipient_scope: str | None = None,
         session_id: str | None = None,
+        enable_faq: bool = True,
+        enable_rerank: bool | None = None,
+        enable_rewrite: bool | None = None,
+        enable_graph: bool | None = None,
     ) -> Iterator[dict[str, Any]]:
         """主 SSE 问答入口：仅在完整生成结束后持久化，中途断开不写残缺记录。"""
 
@@ -1061,8 +1892,16 @@ class QAService:
             query=query,
             kb_ids=kb_ids,
             document_ids=document_ids,
+            folder_id=folder_id,
             apply_date=apply_date,
+            as_of_time=as_of_time,
+            recipient_user_id=recipient_user_id,
+            recipient_scope=recipient_scope,
             session_id=session_id,
+            enable_faq=enable_faq,
+            enable_rerank=enable_rerank,
+            enable_rewrite=enable_rewrite,
+            enable_graph=enable_graph,
         )
 
         plan.document_ids = sorted(set(document_ids or []))
@@ -1080,6 +1919,7 @@ class QAService:
                 "rule_evaluations": plan.rule_evaluations,
                 "checklist": plan.checklist,
                 "citations": plan.citations,
+                "faq_match": plan.faq_match,
                 "clarification_prompt": plan.clarification_prompt,
                 "missing_topics": plan.missing_topics,
                 "retrieval_trace": plan.retrieval_trace,
@@ -1135,8 +1975,16 @@ class QAService:
         query: str,
         kb_ids: list[str],
         document_ids: list[str] | None = None,
+        folder_id: str | None = None,
         apply_date: str | None = None,
+        as_of_time: str | None = None,
+        recipient_user_id: str | None = None,
+        recipient_scope: str | None = None,
         session_id: str | None = None,
+        enable_faq: bool = True,
+        enable_rerank: bool | None = None,
+        enable_rewrite: bool | None = None,
+        enable_graph: bool | None = None,
     ) -> dict[str, Any]:
         """薄同步包装：完全复用 ``stream_chat`` 同一条准备与落库管线，零逻辑分叉。"""
 
@@ -1146,8 +1994,16 @@ class QAService:
             query=query,
             kb_ids=kb_ids,
             document_ids=document_ids,
+            folder_id=folder_id,
             apply_date=apply_date,
+            as_of_time=as_of_time,
+            recipient_user_id=recipient_user_id,
+            recipient_scope=recipient_scope,
             session_id=session_id,
+            enable_faq=enable_faq,
+            enable_rerank=enable_rerank,
+            enable_rewrite=enable_rewrite,
+            enable_graph=enable_graph,
         ):
             if event["event"] == "done":
                 final_payload = event["data"]

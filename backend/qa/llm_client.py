@@ -35,7 +35,7 @@ def _visible(parts: Iterator[str]) -> Iterator[str]:
         yield buf
 
 
-def _content(resp: httpx.Response) -> Iterator[str]:
+def _content(resp: httpx.Response, usage_sink: dict[str, int] | None = None) -> Iterator[str]:
     finished = False
     for line in resp.iter_lines():
         if not line.startswith("data:"):
@@ -46,6 +46,12 @@ def _content(resp: httpx.Response) -> Iterator[str]:
         chunk = json.loads(data)
         if chunk.get("error"):
             raise ValueError("模型返回错误")
+        if usage_sink is not None and isinstance(chunk.get("usage"), dict):
+            u = chunk["usage"]
+            if isinstance(u.get("prompt_tokens"), int):
+                usage_sink["prompt_tokens"] = u["prompt_tokens"]
+            if isinstance(u.get("completion_tokens"), int):
+                usage_sink["completion_tokens"] = u["completion_tokens"]
         choices = chunk.get("choices") or []
         if not choices:
             continue
@@ -62,8 +68,9 @@ def _content(resp: httpx.Response) -> Iterator[str]:
 
 
 class OpenAICompatibleLLMClient:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, metrics=None):
         self.settings = settings
+        self.metrics = metrics
 
     @property
     def configured(self) -> bool:
@@ -83,12 +90,29 @@ class OpenAICompatibleLLMClient:
             "messages": [{"role": "system", "content": system_prompt},
                          {"role": "user", "content": user_prompt}],
         }
-        with httpx.Client(timeout=cfg.llm_timeout_seconds) as client:
-            with client.stream("POST", url, headers=headers, json=payload) as resp:
-                resp.raise_for_status()
-                visible = False
-                for part in _visible(_content(resp)):
-                    visible |= bool(part.strip())
-                    yield part
-                if not visible:
-                    raise ValueError("模型未返回有效正文")
+        usage_sink: dict[str, int] = {}
+        try:
+            with httpx.Client(timeout=cfg.llm_timeout_seconds) as client:
+                with client.stream("POST", url, headers=headers, json=payload) as resp:
+                    resp.raise_for_status()
+                    visible = False
+                    for part in _visible(_content(resp, usage_sink=usage_sink)):
+                        visible |= bool(part.strip())
+                        yield part
+                    if not visible:
+                        raise ValueError("模型未返回有效正文")
+            if self.metrics is not None:
+                self.metrics.record_model_call(
+                    "llm",
+                    "ok",
+                    prompt_tokens=usage_sink.get("prompt_tokens"),
+                    completion_tokens=usage_sink.get("completion_tokens"),
+                )
+        except httpx.TimeoutException:
+            if self.metrics is not None:
+                self.metrics.record_model_call("llm", "timeout")
+            raise
+        except Exception:
+            if self.metrics is not None:
+                self.metrics.record_model_call("llm", "error")
+            raise

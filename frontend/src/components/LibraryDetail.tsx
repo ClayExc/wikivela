@@ -42,10 +42,23 @@ import {
 const WikiWorkspace = lazy(() =>
   import("./wiki/WikiWorkspace").then((m) => ({ default: m.WikiWorkspace })),
 );
+const FaqManager = lazy(() =>
+  import("../features/faq/FaqManager").then((m) => ({ default: m.FaqManager })),
+);
+const KnowledgeGraphPanel = lazy(() =>
+  import("../features/graph/KnowledgeGraphPanel").then((m) => ({
+    default: m.KnowledgeGraphPanel,
+  })),
+);
+const ResearchWorkbenchPanel = lazy(() =>
+  import("../features/research/ResearchWorkbenchPanel").then((m) => ({
+    default: m.ResearchWorkbenchPanel,
+  })),
+);
 
 export interface LibraryViewState {
   wikiPageId?: string;
-  subTab: "docs" | "wiki" | "search" | "inspect" | "members";
+  subTab: "docs" | "wiki" | "faq" | "graph" | "research" | "search" | "inspect" | "members";
   filterQuery: string;
   statusFilter: string;
   tagFilter: string;
@@ -89,7 +102,7 @@ export function LibraryDetail({
 }: LibraryDetailProps) {
   const isAdmin = user.system_role === "admin";
   const canManage = isAdmin || space.user_role === "manager";
-  const effectiveSubTab: "docs" | "wiki" | "search" | "inspect" | "members" =
+  const effectiveSubTab: "docs" | "wiki" | "faq" | "graph" | "research" | "search" | "inspect" | "members" =
     !canManage && (viewState.subTab === "members" || viewState.subTab === "inspect")
       ? "docs"
       : viewState.subTab;
@@ -594,6 +607,42 @@ export function LibraryDetail({
               </button>
               <button
                 type="button"
+                onClick={() => onViewStateChange({ ...viewState, subTab: "faq" })}
+                aria-current={effectiveSubTab === "faq" ? "page" : undefined}
+                className={`pb-3 shrink-0 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] border-b-2 transition-colors cursor-pointer ${
+                  effectiveSubTab === "faq"
+                    ? "border-[var(--wv-accent)] text-[var(--wv-accent)] font-medium"
+                    : "border-transparent text-[var(--wv-ink-muted)] hover:text-[var(--wv-ink)]"
+                }`}
+              >
+                FAQ
+              </button>
+              <button
+                type="button"
+                onClick={() => onViewStateChange({ ...viewState, subTab: "graph" })}
+                aria-current={effectiveSubTab === "graph" ? "page" : undefined}
+                className={`pb-3 shrink-0 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] border-b-2 transition-colors cursor-pointer ${
+                  effectiveSubTab === "graph"
+                    ? "border-[var(--wv-accent)] text-[var(--wv-accent)] font-medium"
+                    : "border-transparent text-[var(--wv-ink-muted)] hover:text-[var(--wv-ink)]"
+                }`}
+              >
+                图谱
+              </button>
+              <button
+                type="button"
+                onClick={() => onViewStateChange({ ...viewState, subTab: "research" })}
+                aria-current={effectiveSubTab === "research" ? "page" : undefined}
+                className={`pb-3 shrink-0 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] border-b-2 transition-colors cursor-pointer ${
+                  effectiveSubTab === "research"
+                    ? "border-[var(--wv-accent)] text-[var(--wv-accent)] font-medium"
+                    : "border-transparent text-[var(--wv-ink-muted)] hover:text-[var(--wv-ink)]"
+                }`}
+              >
+                投研复核
+              </button>
+              <button
+                type="button"
                 onClick={() => onViewStateChange({ ...viewState, subTab: "search" })}
                 aria-current={effectiveSubTab === "search" ? "page" : undefined}
                 className={`pb-3 shrink-0 text-[length:var(--wv-ui)] leading-[var(--wv-ui-line)] border-b-2 transition-colors cursor-pointer ${
@@ -679,7 +728,7 @@ export function LibraryDetail({
                       </button>
                     </div>
                     <p className="wv-meta">
-                      支持 {supportedFormatsText || ".md、.txt、.pdf、.docx"}，可一次选择多个文件。图片扫描件 PDF 提取不到文字时会标为解析失败，不会生成空索引。
+                      普通快速导入支持 {supportedFormatsText || ".md、.txt、.pdf、.docx"}，可一次选择多个文件；如需批量导入 Excel (.xlsx)、PowerPoint (.pptx)、CSV、HTML 或图片（OCR/VLM），请使用侧栏「企业治理 → 异步多格式导入」。图片扫描件 PDF 未配 OCR 时不会生成空索引。
                     </p>
                     <form onSubmit={handleBatchUpload} className="space-y-3">
                       <div className="flex flex-wrap items-center gap-3">
@@ -1424,6 +1473,53 @@ export function LibraryDetail({
                     setPreviewChunkId(chunkId);
                   }}
                 />
+              </Suspense>
+            )}
+
+            {/* Tab 1.6：FAQ 标准问答库 */}
+            {effectiveSubTab === "faq" && (
+              <Suspense
+                fallback={
+                  <div aria-busy="true" className="py-10 text-center wv-meta">
+                    正在加载 FAQ 标准问答…
+                  </div>
+                }
+              >
+                <FaqManager kbId={space.kb_id} canManage={canManage} />
+              </Suspense>
+            )}
+
+            {/* Tab 1.7：实体关系图谱与知识巡检（v0.9 B2/B3） */}
+            {effectiveSubTab === "graph" && (
+              <Suspense
+                fallback={
+                  <div aria-busy="true" className="py-10 text-center wv-meta">
+                    正在加载实体关系图谱…
+                  </div>
+                }
+              >
+                <KnowledgeGraphPanel
+                  kbId={space.kb_id}
+                  canManage={canManage}
+                  onOpenChunk={(chunkId) => {
+                    setChunksVersion(null);
+                    setPreviewVersionId(null);
+                    setPreviewChunkId(chunkId);
+                  }}
+                />
+              </Suspense>
+            )}
+
+            {/* Tab 1.8：投研变更追踪与精准复核（E3/E4/E6） */}
+            {effectiveSubTab === "research" && (
+              <Suspense
+                fallback={
+                  <div aria-busy="true" className="py-10 text-center wv-meta">
+                    正在加载投研复核面板…
+                  </div>
+                }
+              >
+                <ResearchWorkbenchPanel kbId={space.kb_id} canManage={canManage} />
               </Suspense>
             )}
 

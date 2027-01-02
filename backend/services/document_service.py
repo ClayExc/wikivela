@@ -40,6 +40,7 @@ from backend.ingestion.rule_extractor import extract_rules_from_document
 from backend.services.space_service import SpaceService
 from backend.storage.audit_repo import AuditRepository
 from backend.storage.auth_repo import UserRecord
+from backend.storage.blob_store import BlobStorage, LocalBlobStorage
 from backend.storage.document_repo import (
     DocumentRepository,
     StaleTaskError,
@@ -61,6 +62,7 @@ class DocumentService:
         audit_repo: AuditRepository,
         embedder: EmbeddingProvider,
         session_repo: SessionRepository | None = None,
+        blob_store: BlobStorage | None = None,
     ):
         self.settings = settings
         self.doc_repo = doc_repo
@@ -69,6 +71,28 @@ class DocumentService:
         self.session_repo = session_repo
         self.audit_repo = audit_repo
         self.embedder = embedder
+        self.blob_store: BlobStorage = blob_store or LocalBlobStorage(
+            settings.upload_path
+        )
+        self._container: Any | None = None
+
+    def bind_container(self, container: Any) -> None:
+        self._container = container
+
+    def _safe_delete_blob_if_unreferenced(self, save_path: str) -> None:
+        """仅当数据库中无其他文档版本引用同一 save_path 时才删除底层对象（保护共享文件引用）。"""
+        if not save_path:
+            return
+        try:
+            with self.doc_repo.db.connect() as conn:
+                cnt = conn.execute(
+                    "SELECT COUNT(*) AS c FROM document_versions WHERE save_path = ?",
+                    (save_path,),
+                ).fetchone()["c"]
+            if int(cnt) == 0:
+                self.blob_store.delete_ref(save_path)
+        except Exception:
+            pass
 
     @staticmethod
     def _sanitize_filename(filename: str) -> str:
@@ -107,11 +131,14 @@ class DocumentService:
         return {}
 
     def _validate_upload_file(
-        self, filename: str, raw_bytes: bytes
+        self, filename: str, raw_bytes: bytes, *, source_origin: str = "upload"
     ) -> tuple[str, str]:
         safe_name = self._sanitize_filename(filename)
         ext = Path(safe_name).suffix.lower().lstrip(".")
-        if ext not in self.settings.allowed_extensions:
+        allowed = set(self.settings.allowed_extensions)
+        if source_origin == "web_import":
+            allowed |= {"html", "htm"}
+        if ext not in allowed:
             fmt_info = SUPPORTED_UPLOAD_FORMATS.get(ext)
             hint = (
                 fmt_info["note"]
@@ -321,6 +348,13 @@ class DocumentService:
         assert stored is not None
         if stored["index_status"] == "ready":
             after_document(self.doc_repo.db, actor, kb_id, stored["doc_id"])
+            if self._container is not None:
+                try:
+                    from backend.services.knowledge_graph import KnowledgeGraphService
+
+                    KnowledgeGraphService(self._container).extract_for_version(version_id)
+                except Exception:
+                    pass
         doc = self.doc_repo.get_document(stored["doc_id"])
         if doc and doc.get("active_ready_version"):
             stored["active_ready_version_id"] = doc["active_ready_version"][
@@ -346,7 +380,9 @@ class DocumentService:
         self.space_service.require_kb_access(
             user=actor, kb_id=kb_id, require_manager=True
         )
-        safe_name, ext = self._validate_upload_file(filename, raw_bytes)
+        safe_name, ext = self._validate_upload_file(
+            filename, raw_bytes, source_origin=source_origin
+        )
         overrides = overrides or {}
         content_sha = hashlib.sha256(raw_bytes).hexdigest()
 
@@ -373,8 +409,7 @@ class DocumentService:
 
         self.settings.ensure_directories()
         version_id = f"ver_{uuid.uuid4().hex[:12]}"
-        save_path = self.settings.upload_path / f"{version_id}_{safe_name}"
-        save_path.write_bytes(raw_bytes)
+        blob_ref = self.blob_store.put_bytes(f"{kb_id}/{version_id}_{safe_name}", raw_bytes)
 
         peeked = self._peek_loose_frontmatter(raw_bytes) if ext == "md" else {}
         stem = Path(safe_name).stem
@@ -415,36 +450,40 @@ class DocumentService:
         except MarkdownParseError:
             initial_eff_to = None
 
-        doc_id = self.doc_repo.upsert_document(
-            kb_id=kb_id,
-            policy_code=policy_code,
-            title=title,
-            category=category,
-            date_basis=date_basis,
-            tags=tags,
-            has_explicit_policy_code=has_explicit_code,
-        )
-        default_loc_unit = (
-            "page" if ext == "pdf" else ("paragraph" if ext in {"txt", "docx"} else "line")
-        )
-        job_id, attempt_token = self.doc_repo.create_version_and_job(
-            version_id=version_id,
-            doc_id=doc_id,
-            kb_id=kb_id,
-            version_label=version_label,
-            filename=safe_name,
-            file_format=ext,
-            file_size=len(raw_bytes),
-            content_sha256=content_sha,
-            save_path=str(save_path),
-            effective_from=initial_eff_from,
-            effective_to=initial_eff_to,
-            uploaded_by=actor.user_id,
-            is_active=True,
-            location_unit=default_loc_unit,
-            source_origin=source_origin,
-            source_meta=source_meta,
-        )
+        try:
+            doc_id = self.doc_repo.upsert_document(
+                kb_id=kb_id,
+                policy_code=policy_code,
+                title=title,
+                category=category,
+                date_basis=date_basis,
+                tags=tags,
+                has_explicit_policy_code=has_explicit_code,
+            )
+            default_loc_unit = (
+                "page" if ext == "pdf" else ("paragraph" if ext in {"txt", "docx"} else "line")
+            )
+            job_id, attempt_token = self.doc_repo.create_version_and_job(
+                version_id=version_id,
+                doc_id=doc_id,
+                kb_id=kb_id,
+                version_label=version_label,
+                filename=safe_name,
+                file_format=ext,
+                file_size=len(raw_bytes),
+                content_sha256=content_sha,
+                save_path=blob_ref,
+                effective_from=initial_eff_from,
+                effective_to=initial_eff_to,
+                uploaded_by=actor.user_id,
+                is_active=True,
+                location_unit=default_loc_unit,
+                source_origin=source_origin,
+                source_meta=source_meta,
+            )
+        except Exception:
+            self._safe_delete_blob_if_unreferenced(blob_ref)
+            raise
 
         result = self._execute_ingestion(
             actor=actor,
@@ -596,7 +635,9 @@ class DocumentService:
         self.space_service.require_kb_access(
             user=actor, kb_id=kb_id, require_manager=True
         )
-        safe_name, ext = self._validate_upload_file(filename, raw_bytes)
+        safe_name, ext = self._validate_upload_file(
+            filename, raw_bytes, source_origin=source_origin
+        )
         content_sha = hashlib.sha256(raw_bytes).hexdigest()
 
         # 检查是否与本库其他资料内容重复，或与本文档当前活跃版本字节完全一致
@@ -624,8 +665,7 @@ class DocumentService:
 
         self.settings.ensure_directories()
         version_id = f"ver_{uuid.uuid4().hex[:12]}"
-        save_path = self.settings.upload_path / f"{version_id}_{safe_name}"
-        save_path.write_bytes(raw_bytes)
+        blob_ref = self.blob_store.put_bytes(f"{kb_id}/{version_id}_{safe_name}", raw_bytes)
 
         next_label = (version_label or "").strip() or self.doc_repo.next_revision_label(
             doc_id
@@ -636,24 +676,28 @@ class DocumentService:
         )
 
         # 原地更新：初始 is_active=False，成功才原子切 active 并替代旧版；失败保持旧版可查
-        job_id, attempt_token = self.doc_repo.create_version_and_job(
-            version_id=version_id,
-            doc_id=doc_id,
-            kb_id=kb_id,
-            version_label=next_label,
-            filename=safe_name,
-            file_format=ext,
-            file_size=len(raw_bytes),
-            content_sha256=content_sha,
-            save_path=str(save_path),
-            effective_from=None,
-            effective_to=None,
-            uploaded_by=actor.user_id,
-            is_active=not has_active_prior,
-            location_unit=default_loc_unit,
-            source_origin=source_origin,
-            source_meta=source_meta,
-        )
+        try:
+            job_id, attempt_token = self.doc_repo.create_version_and_job(
+                version_id=version_id,
+                doc_id=doc_id,
+                kb_id=kb_id,
+                version_label=next_label,
+                filename=safe_name,
+                file_format=ext,
+                file_size=len(raw_bytes),
+                content_sha256=content_sha,
+                save_path=blob_ref,
+                effective_from=None,
+                effective_to=None,
+                uploaded_by=actor.user_id,
+                is_active=not has_active_prior,
+                location_unit=default_loc_unit,
+                source_origin=source_origin,
+                source_meta=source_meta,
+            )
+        except Exception:
+            self._safe_delete_blob_if_unreferenced(blob_ref)
+            raise
         overrides: dict[str, Any] = {
             "version_label": next_label,
             "title": (title or doc["title"]).strip(),
@@ -711,7 +755,7 @@ class DocumentService:
 
         filename = existing["filename"]
         file_format = existing["file_format"]
-        save_path = Path(existing["save_path"])
+        existing_ref = existing["save_path"]
         new_save_path: str | None = None
         new_sha: str | None = None
         new_size: int | None = None
@@ -720,7 +764,9 @@ class DocumentService:
 
         if replacement_bytes is not None:
             safe_name, ext = self._validate_upload_file(
-                replacement_filename or filename, replacement_bytes
+                replacement_filename or filename,
+                replacement_bytes,
+                source_origin=existing.get("source_origin") or "upload",
             )
             content_sha = hashlib.sha256(replacement_bytes).hexdigest()
             duplicate = self.doc_repo.find_ready_version_by_sha(
@@ -733,20 +779,21 @@ class DocumentService:
                     details={"existing_version_id": duplicate["version_id"]},
                 )
             self.settings.ensure_directories()
-            target_path = self.settings.upload_path / f"{version_id}_{safe_name}"
-            target_path.write_bytes(replacement_bytes)
+            target_ref = self.blob_store.put_bytes(
+                f"{kb_id}/{version_id}_{safe_name}", replacement_bytes
+            )
             raw_bytes = replacement_bytes
             filename = safe_name
             file_format = ext
-            new_save_path = str(target_path)
+            new_save_path = target_ref
             new_sha = content_sha
             new_size = len(replacement_bytes)
             new_filename = safe_name
             new_file_format = ext
         else:
-            if not save_path.exists():
+            if not self.blob_store.exists_ref(existing_ref):
                 raise ValidationError("原始归档文件缺失，请重新上传替换文件后再试")
-            raw_bytes = save_path.read_bytes()
+            raw_bytes = self.blob_store.read_ref(existing_ref)
             duplicate = self.doc_repo.find_ready_version_by_sha(
                 kb_id=kb_id, content_sha256=existing["content_sha256"]
             )
@@ -943,6 +990,7 @@ class DocumentService:
         q: str | None = None,
         status: str | None = None,
         tag: str | None = None,
+        folder_id: str | None = None,
         sort: str = "updated_desc",
         include_superseded: bool = False,
     ) -> list[dict]:
@@ -957,6 +1005,15 @@ class DocumentService:
             sort=sort,
             include_superseded=include_superseded,
         )
+        if folder_id and self._container is not None:
+            from backend.services.knowledge_org import KnowledgeOrgService
+
+            folder_docs = set(
+                KnowledgeOrgService(self._container).get_doc_ids_in_folder(
+                    kb_id, folder_id, include_subfolders=True
+                )
+            )
+            versions = [v for v in versions if v["doc_id"] in folder_docs]
         role = self.space_repo.get_user_kb_role(
             kb_id=kb_id,
             user_id=actor.user_id,
@@ -1110,10 +1167,7 @@ class DocumentService:
         )
         deleted = self.doc_repo.delete_version(version_id)
         if deleted:
-            try:
-                Path(deleted["save_path"]).unlink(missing_ok=True)
-            except OSError:
-                pass
+            self._safe_delete_blob_if_unreferenced(deleted["save_path"])
             self.audit_repo.record(
                 actor_user_id=actor.user_id,
                 action="document.delete",
@@ -1137,10 +1191,7 @@ class DocumentService:
         deleted, paths = self.doc_repo.delete_document(doc_id)
         if deleted:
             for p in paths:
-                try:
-                    Path(p).unlink(missing_ok=True)
-                except OSError:
-                    pass
+                self._safe_delete_blob_if_unreferenced(p)
             self.audit_repo.record(
                 actor_user_id=actor.user_id,
                 action="document.delete_all",
@@ -1220,9 +1271,10 @@ class DocumentService:
         """返回授权文档原文预览（MD/TXT 返回带行号文本，PDF/DOCX 返回按页/段组织的可读正文）。"""
 
         ver = self._require_version_read(actor=actor, version_id=version_id)
-        save_path = Path(ver["save_path"])
+        blob_ref = ver["save_path"]
         fmt = (ver.get("file_format") or "md").lower()
         chunks = self.doc_repo.list_chunks_for_version(version_id)
+        blob_exists = self.blob_store.exists_ref(blob_ref)
 
         sections = [
             {
@@ -1246,8 +1298,8 @@ class DocumentService:
             for c in chunks
         ]
 
-        if fmt in {"md", "txt"} and save_path.exists():
-            raw_text = save_path.read_text(encoding="utf-8", errors="replace")
+        if fmt in {"md", "txt"} and blob_exists:
+            raw_text = self.blob_store.read_ref(blob_ref).decode("utf-8", errors="replace")
         else:
             raw_text = "\n\n".join(
                 f"[{sec['location_label']}]\n{sec['text']}" for sec in sections
@@ -1268,7 +1320,8 @@ class DocumentService:
             "is_active": ver.get("is_active", True),
             "tags": ver.get("tags", []),
             "source_origin": ver.get("source_origin", "upload"),
-            "download_available": save_path.exists(),
+            "source_meta": ver.get("source_meta", {}),
+            "download_available": blob_exists,
             "content": raw_text,
             "sections": sections,
         }
@@ -1279,12 +1332,12 @@ class DocumentService:
         """下载原始上传文件（与加工分块使用同一实时服务端权限边界）。"""
 
         ver = self._require_version_read(actor=actor, version_id=version_id)
-        save_path = Path(ver["save_path"])
-        if not save_path.exists():
+        blob_ref = ver["save_path"]
+        if not self.blob_store.exists_ref(blob_ref):
             raise NotFoundError("原始文件不存在")
         media_type, _ = mimetypes.guess_type(ver["filename"])
         return (
-            save_path.read_bytes(),
+            self.blob_store.read_ref(blob_ref),
             ver["filename"],
             media_type or "application/octet-stream",
         )

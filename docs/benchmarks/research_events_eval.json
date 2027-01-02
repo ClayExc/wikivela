@@ -1,0 +1,587 @@
+{
+  "dataset_version": "v1.0-research-events-r1",
+  "honesty_note": "离线合成事件语料 + 本机确定性模拟 Qwen3-Reranker HTTP 协议校验；非真实付费模型生产指标。",
+  "event_isolation_verified": true,
+  "tuning_passed": 3,
+  "tuning_total": 3,
+  "test_passed": 8,
+  "test_total": 8,
+  "error_breakdown": {
+    "recall_miss": 0,
+    "ranking_drift": 0,
+    "citation_error": 0,
+    "future_leak": 0,
+    "acl_leak": 0
+  },
+  "reranker_fault_and_recovery": {
+    "timeout_fallback_ok": true,
+    "timeout_ranking_source": "rrf_fallback",
+    "timeout_fallback_reason": "reranker_timeout",
+    "recovery_probe_ok": true,
+    "recovery_probe_results": [
+      {
+        "query": "对比博瑞芯片和兆驰半导体 2025Q3 毛利率",
+        "status": "answered",
+        "rerank_called": true,
+        "rerank_applied": true,
+        "ranking_source": "qwen3_reranker",
+        "rerank_model": "Qwen3-Reranker-8B",
+        "fallback_reason": null,
+        "recall_top_ids": [
+          "chk_648853fff46f46",
+          "chk_b883534ac4084d",
+          "chk_4eb88e1c241248",
+          "chk_03e6905f5d8e4f",
+          "chk_11ef7346c4de44"
+        ],
+        "rerank_top_ids": [
+          "chk_648853fff46f46",
+          "chk_b883534ac4084d",
+          "chk_4eb88e1c241248",
+          "chk_03e6905f5d8e4f",
+          "chk_11ef7346c4de44"
+        ]
+      },
+      {
+        "query": "华光精密 2025Q3 单季和前三季度累计归母净利润分别是多少？",
+        "status": "answered",
+        "rerank_called": true,
+        "rerank_applied": true,
+        "ranking_source": "qwen3_reranker",
+        "rerank_model": "Qwen3-Reranker-8B",
+        "fallback_reason": null,
+        "recall_top_ids": [
+          "chk_dbfb240fc27e4c",
+          "chk_11ef7346c4de44",
+          "chk_866b302b068445",
+          "chk_72336a26577a41",
+          "chk_648853fff46f46"
+        ],
+        "rerank_top_ids": [
+          "chk_dbfb240fc27e4c",
+          "chk_11ef7346c4de44",
+          "chk_866b302b068445",
+          "chk_72336a26577a41",
+          "chk_648853fff46f46"
+        ]
+      }
+    ],
+    "total_mock_reranker_calls": 15
+  },
+  "revision_alert_audit": {
+    "tp": 2,
+    "fp": 0,
+    "fn": 0,
+    "tn": 3,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "false_positives": [],
+    "false_negatives": [],
+    "details": [
+      {
+        "case_id": "REV_01_FORECAST_DOWN_RATING_SAME",
+        "target_id": "m_brief_fc",
+        "target_title": "天恒科技路演简报（引盈利预测）",
+        "cited_claim_kind": "forecast",
+        "should_notify": true,
+        "notified": true,
+        "correct": true
+      },
+      {
+        "case_id": "REV_01_FORECAST_DOWN_RATING_SAME",
+        "target_id": "m_reply_fc",
+        "target_title": "天恒科技客户答复（引盈利预测）",
+        "cited_claim_kind": "forecast",
+        "should_notify": true,
+        "notified": true,
+        "correct": true
+      },
+      {
+        "case_id": "REV_01_FORECAST_DOWN_RATING_SAME",
+        "target_id": "m_brief_rt",
+        "target_title": "天恒科技评级卡片（仅引评级）",
+        "cited_claim_kind": "rating",
+        "should_notify": false,
+        "notified": false,
+        "correct": true
+      },
+      {
+        "case_id": "REV_01_FORECAST_DOWN_RATING_SAME",
+        "target_id": "m_wiki_hist",
+        "target_title": "天恒科技2024历史财务页（仅引历史）",
+        "cited_claim_kind": "historical_data",
+        "should_notify": false,
+        "notified": false,
+        "correct": true
+      },
+      {
+        "case_id": "REV_02_DIFF_TEAM_NO_FALSE_ALERT",
+        "target_id": "m_brief_fc",
+        "target_title": "天恒科技路演简报（引电子组预测）",
+        "cited_claim_kind": "forecast",
+        "should_notify": false,
+        "notified": false,
+        "correct": true
+      }
+    ]
+  },
+  "queries": [
+    {
+      "qid": "QT01",
+      "event_id": "EV_TUNE_01",
+      "split": "tuning",
+      "category": "peer_comparison",
+      "status": "answered",
+      "passed": true,
+      "error_type": "pass",
+      "ranking_source": "qwen3_reranker",
+      "rerank_called": true,
+      "expected_doc_keys": [
+        "T1_ENV_REP",
+        "T1_STAR_REP"
+      ],
+      "recall_doc_keys": [
+        "E1_HG_REP",
+        "E4_BR_REP",
+        "E4_ZC_REP",
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "T2_MED_REP"
+      ],
+      "rerank_doc_keys": [
+        "E1_HG_REP",
+        "E4_BR_REP",
+        "E4_ZC_REP",
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "T2_MED_REP"
+      ],
+      "cited_doc_keys": [
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "E4_BR_REP",
+        "E4_ZC_REP"
+      ],
+      "missing_facts": [],
+      "forbidden_hits": [],
+      "dual_track_triggered": false
+    },
+    {
+      "qid": "QT02",
+      "event_id": "EV_TUNE_01",
+      "split": "tuning",
+      "category": "peer_comparison",
+      "status": "answered",
+      "passed": true,
+      "error_type": "pass",
+      "ranking_source": "qwen3_reranker",
+      "rerank_called": true,
+      "expected_doc_keys": [
+        "T1_ENV_REP",
+        "T1_STAR_REP"
+      ],
+      "recall_doc_keys": [
+        "E1_HG_OLD_COMM",
+        "E1_HG_REP",
+        "E2_TH_OLD",
+        "E4_BR_REP",
+        "E4_ZC_REP",
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "T2_MED_OLD",
+        "T2_MED_REP"
+      ],
+      "rerank_doc_keys": [
+        "E1_HG_OLD_COMM",
+        "E1_HG_REP",
+        "E2_TH_OLD",
+        "E4_BR_REP",
+        "E4_ZC_REP",
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "T2_MED_OLD",
+        "T2_MED_REP"
+      ],
+      "cited_doc_keys": [
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "E4_BR_REP",
+        "E4_ZC_REP"
+      ],
+      "missing_facts": [],
+      "forbidden_hits": [],
+      "dual_track_triggered": false
+    },
+    {
+      "qid": "QT03",
+      "event_id": "EV_TUNE_02",
+      "split": "tuning",
+      "category": "dual_track",
+      "status": "answered",
+      "passed": true,
+      "error_type": "pass",
+      "ranking_source": "qwen3_reranker",
+      "rerank_called": true,
+      "expected_doc_keys": [
+        "T2_MED_OLD",
+        "T2_MED_REP"
+      ],
+      "recall_doc_keys": [
+        "E1_HG_OLD_COMM",
+        "E2_TH_OLD",
+        "T1_STAR_REP",
+        "T2_MED_OLD",
+        "T2_MED_REP"
+      ],
+      "rerank_doc_keys": [
+        "E1_HG_OLD_COMM",
+        "E2_TH_OLD",
+        "T1_STAR_REP",
+        "T2_MED_OLD",
+        "T2_MED_REP"
+      ],
+      "cited_doc_keys": [
+        "T2_MED_REP",
+        "T2_MED_OLD",
+        "T1_STAR_REP",
+        "E2_TH_OLD",
+        "E1_HG_OLD_COMM"
+      ],
+      "missing_facts": [],
+      "forbidden_hits": [],
+      "dual_track_triggered": true
+    },
+    {
+      "qid": "QE01",
+      "event_id": "EV_TEST_01",
+      "split": "test",
+      "category": "as_of_temporal",
+      "status": "answered",
+      "passed": true,
+      "error_type": "pass",
+      "ranking_source": "qwen3_reranker",
+      "rerank_called": true,
+      "expected_doc_keys": [
+        "E1_HG_OLD_COMM",
+        "E1_HG_REP"
+      ],
+      "recall_doc_keys": [
+        "E1_HG_OLD_COMM",
+        "E1_HG_REP",
+        "E2_TH_OLD",
+        "E4_BR_REP",
+        "E4_ZC_REP",
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "T2_MED_OLD",
+        "T2_MED_REP"
+      ],
+      "rerank_doc_keys": [
+        "E1_HG_OLD_COMM",
+        "E1_HG_REP",
+        "E2_TH_OLD",
+        "E4_BR_REP",
+        "E4_ZC_REP",
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "T2_MED_OLD",
+        "T2_MED_REP"
+      ],
+      "cited_doc_keys": [
+        "E1_HG_REP",
+        "E1_HG_OLD_COMM",
+        "E4_BR_REP",
+        "E4_ZC_REP",
+        "T1_STAR_NOTE"
+      ],
+      "missing_facts": [],
+      "forbidden_hits": [],
+      "dual_track_triggered": true
+    },
+    {
+      "qid": "QE02",
+      "event_id": "EV_TEST_01",
+      "split": "test",
+      "category": "as_of_temporal",
+      "status": "answered",
+      "passed": true,
+      "error_type": "pass",
+      "ranking_source": "qwen3_reranker",
+      "rerank_called": true,
+      "expected_doc_keys": [
+        "E1_HG_FUTURE_COMM"
+      ],
+      "recall_doc_keys": [
+        "E1_HG_FUTURE_COMM",
+        "E1_HG_OLD_COMM",
+        "E1_HG_REP",
+        "E2_TH_AUTO_TEAM",
+        "E2_TH_NEW",
+        "E2_TH_OLD",
+        "E4_BR_REP",
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "T2_MED_OLD",
+        "T2_MED_REP"
+      ],
+      "rerank_doc_keys": [
+        "E1_HG_FUTURE_COMM",
+        "E1_HG_OLD_COMM",
+        "E1_HG_REP",
+        "E2_TH_AUTO_TEAM",
+        "E2_TH_NEW",
+        "E2_TH_OLD",
+        "E4_BR_REP",
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "T2_MED_OLD",
+        "T2_MED_REP"
+      ],
+      "cited_doc_keys": [
+        "E1_HG_FUTURE_COMM",
+        "E1_HG_OLD_COMM",
+        "E2_TH_NEW",
+        "T2_MED_OLD",
+        "E2_TH_OLD"
+      ],
+      "missing_facts": [],
+      "forbidden_hits": [],
+      "dual_track_triggered": false
+    },
+    {
+      "qid": "QE03",
+      "event_id": "EV_TEST_01",
+      "split": "test",
+      "category": "recipient_acl",
+      "status": "insufficient_evidence",
+      "passed": true,
+      "error_type": "pass",
+      "ranking_source": "qwen3_reranker",
+      "rerank_called": true,
+      "expected_doc_keys": [],
+      "recall_doc_keys": [
+        "E1_HG_OLD_COMM",
+        "E1_HG_REP",
+        "E2_TH_OLD",
+        "T1_STAR_NOTE"
+      ],
+      "rerank_doc_keys": [
+        "E1_HG_OLD_COMM",
+        "E1_HG_REP",
+        "E2_TH_OLD",
+        "T1_STAR_NOTE"
+      ],
+      "cited_doc_keys": [],
+      "missing_facts": [],
+      "forbidden_hits": [],
+      "dual_track_triggered": false
+    },
+    {
+      "qid": "QE04",
+      "event_id": "EV_TEST_01",
+      "split": "test",
+      "category": "recipient_acl",
+      "status": "needs_clarification",
+      "passed": true,
+      "error_type": "pass",
+      "ranking_source": "rrf",
+      "rerank_called": false,
+      "expected_doc_keys": [],
+      "recall_doc_keys": [],
+      "rerank_doc_keys": [],
+      "cited_doc_keys": [],
+      "missing_facts": [],
+      "forbidden_hits": [],
+      "dual_track_triggered": false
+    },
+    {
+      "qid": "QE05",
+      "event_id": "EV_TEST_01",
+      "split": "test",
+      "category": "table_scope",
+      "status": "answered",
+      "passed": true,
+      "error_type": "pass",
+      "ranking_source": "qwen3_reranker",
+      "rerank_called": true,
+      "expected_doc_keys": [
+        "E1_HG_REP"
+      ],
+      "recall_doc_keys": [
+        "E1_HG_OLD_COMM",
+        "E1_HG_REP",
+        "E2_TH_OLD",
+        "E4_BR_REP",
+        "E4_ZC_REP",
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "T2_MED_OLD",
+        "T2_MED_REP"
+      ],
+      "rerank_doc_keys": [
+        "E1_HG_OLD_COMM",
+        "E1_HG_REP",
+        "E2_TH_OLD",
+        "E4_BR_REP",
+        "E4_ZC_REP",
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "T2_MED_OLD",
+        "T2_MED_REP"
+      ],
+      "cited_doc_keys": [
+        "E1_HG_REP",
+        "E1_HG_OLD_COMM",
+        "E4_BR_REP",
+        "T1_STAR_REP",
+        "E4_ZC_REP"
+      ],
+      "missing_facts": [],
+      "forbidden_hits": [],
+      "dual_track_triggered": true
+    },
+    {
+      "qid": "QE06",
+      "event_id": "EV_TEST_04",
+      "split": "test",
+      "category": "peer_comparison",
+      "status": "answered",
+      "passed": true,
+      "error_type": "pass",
+      "ranking_source": "qwen3_reranker",
+      "rerank_called": true,
+      "expected_doc_keys": [
+        "E4_BR_REP",
+        "E4_ZC_REP"
+      ],
+      "recall_doc_keys": [
+        "E1_HG_REP",
+        "E2_TH_OLD",
+        "E4_BR_REP",
+        "E4_ZC_REP",
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "T2_MED_REP"
+      ],
+      "rerank_doc_keys": [
+        "E1_HG_REP",
+        "E2_TH_OLD",
+        "E4_BR_REP",
+        "E4_ZC_REP",
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "T2_MED_REP"
+      ],
+      "cited_doc_keys": [
+        "E4_ZC_REP",
+        "E4_BR_REP",
+        "T1_STAR_NOTE",
+        "T1_ENV_REP",
+        "T1_STAR_REP"
+      ],
+      "missing_facts": [],
+      "forbidden_hits": [],
+      "dual_track_triggered": false
+    },
+    {
+      "qid": "QE07",
+      "event_id": "EV_TEST_04",
+      "split": "test",
+      "category": "peer_comparison",
+      "status": "answered",
+      "passed": true,
+      "error_type": "pass",
+      "ranking_source": "qwen3_reranker",
+      "rerank_called": true,
+      "expected_doc_keys": [
+        "E4_BR_REP",
+        "E4_ZC_REP"
+      ],
+      "recall_doc_keys": [
+        "E1_HG_OLD_COMM",
+        "E1_HG_REP",
+        "E2_TH_OLD",
+        "E4_BR_REP",
+        "E4_ZC_REP",
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "T2_MED_OLD",
+        "T2_MED_REP"
+      ],
+      "rerank_doc_keys": [
+        "E1_HG_OLD_COMM",
+        "E1_HG_REP",
+        "E2_TH_OLD",
+        "E4_BR_REP",
+        "E4_ZC_REP",
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "T2_MED_OLD",
+        "T2_MED_REP"
+      ],
+      "cited_doc_keys": [
+        "E4_ZC_REP",
+        "E4_BR_REP",
+        "T1_STAR_NOTE",
+        "T1_ENV_REP",
+        "E1_HG_REP"
+      ],
+      "missing_facts": [],
+      "forbidden_hits": [],
+      "dual_track_triggered": false
+    },
+    {
+      "qid": "QE08",
+      "event_id": "EV_TEST_04",
+      "split": "test",
+      "category": "refusal",
+      "status": "insufficient_evidence",
+      "passed": true,
+      "error_type": "pass",
+      "ranking_source": "qwen3_reranker",
+      "rerank_called": true,
+      "expected_doc_keys": [],
+      "recall_doc_keys": [
+        "E1_HG_REP",
+        "E2_TH_OLD",
+        "E4_BR_REP",
+        "E4_ZC_REP",
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "T2_MED_REP"
+      ],
+      "rerank_doc_keys": [
+        "E1_HG_REP",
+        "E2_TH_OLD",
+        "E4_BR_REP",
+        "E4_ZC_REP",
+        "T1_ENV_REP",
+        "T1_STAR_NOTE",
+        "T1_STAR_REP",
+        "T2_MED_REP"
+      ],
+      "cited_doc_keys": [],
+      "missing_facts": [],
+      "forbidden_hits": [],
+      "dual_track_triggered": false
+    }
+  ]
+}

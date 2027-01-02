@@ -31,8 +31,13 @@ def chat_stream(
         query=payload.query,
         kb_ids=payload.kb_ids,
         document_ids=payload.document_ids,
+        folder_id=payload.folder_id,
         apply_date=payload.apply_date,
+        as_of_time=payload.as_of_time,
+        recipient_user_id=payload.recipient_user_id,
+        recipient_scope=payload.recipient_scope,
         session_id=payload.session_id,
+        enable_graph=payload.enable_graph,
     )
     first_event = next(iterator)
 
@@ -63,8 +68,13 @@ def chat_sync(
         query=payload.query,
         kb_ids=payload.kb_ids,
         document_ids=payload.document_ids,
+        folder_id=payload.folder_id,
         apply_date=payload.apply_date,
+        as_of_time=payload.as_of_time,
+        recipient_user_id=payload.recipient_user_id,
+        recipient_scope=payload.recipient_scope,
         session_id=payload.session_id,
+        enable_graph=payload.enable_graph,
     )
     return ChatResponse(**result)
 

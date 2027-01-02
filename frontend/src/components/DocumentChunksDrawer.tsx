@@ -4,10 +4,13 @@ import {
   Eye,
   Layers,
   Lock,
+  Pencil,
   RefreshCw,
+  RotateCcw,
   X,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
+import { knowledgeV09Api, type ChunkRevisionsResponse } from "../features/graph/api";
 import type { ChunkPage, DocumentVersionSummary } from "../types";
 
 interface DocumentChunksDrawerProps {
@@ -34,6 +37,69 @@ export function DocumentChunksDrawer({
   const [error, setError] = useState<{ status: number; message: string } | null>(
     null,
   );
+  const [editingChunkId, setEditingChunkId] = useState<string | null>(null);
+  const [chunkRevInfo, setChunkRevInfo] = useState<ChunkRevisionsResponse | null>(null);
+  const [editDraft, setEditDraft] = useState("");
+  const [editNote, setEditNote] = useState("");
+  const [editBusy, setEditBusy] = useState(false);
+  const [editMsg, setEditMsg] = useState<string | null>(null);
+
+  async function openChunkEditor(chunkId: string) {
+    setEditingChunkId(chunkId);
+    setEditMsg(null);
+    setEditBusy(true);
+    try {
+      const rev = await knowledgeV09Api.getChunkRevisions(chunkId);
+      setChunkRevInfo(rev);
+      setEditDraft(rev.current_content);
+      setEditNote("");
+    } catch (err) {
+      setEditMsg(err instanceof ApiError ? err.message : "读取分块修订失败");
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  async function saveChunkEdit() {
+    if (!editingChunkId || !chunkRevInfo || !version) return;
+    setEditBusy(true);
+    setEditMsg(null);
+    try {
+      const updated = await knowledgeV09Api.editChunk(editingChunkId, {
+        content: editDraft,
+        expected_revision: chunkRevInfo.current_revision,
+        change_note: editNote.trim() || "人工微调分块",
+      });
+      setChunkRevInfo(updated);
+      setEditDraft(updated.current_content);
+      setEditMsg(`已保存修订 v${updated.current_revision} 并局部重建索引`);
+      await loadPage(version.version_id, 0, false);
+    } catch (err) {
+      setEditMsg(err instanceof ApiError ? err.message : "保存分块修订失败");
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  async function handleChunkRollback() {
+    if (!editingChunkId || !chunkRevInfo || !version) return;
+    setEditBusy(true);
+    setEditMsg(null);
+    try {
+      const updated = await knowledgeV09Api.rollbackChunk(editingChunkId, {
+        target_revision: 0,
+        expected_revision: chunkRevInfo.current_revision,
+      });
+      setChunkRevInfo(updated);
+      setEditDraft(updated.current_content);
+      setEditMsg("已回滚至导入原文并更新索引");
+      await loadPage(version.version_id, 0, false);
+    } catch (err) {
+      setEditMsg(err instanceof ApiError ? err.message : "回滚失败");
+    } finally {
+      setEditBusy(false);
+    }
+  }
 
   async function loadPage(targetVersionId: string, cursor: number, append: boolean) {
     if (append) {
@@ -99,7 +165,9 @@ export function DocumentChunksDrawer({
             </h3>
             <p className="wv-meta">
               {version.file_format.toUpperCase()} · {version.version_label}
-              {!isNotReady && !loading && !error ? ` · 共 ${total} 段（只读）` : ""}
+              {!isNotReady && !loading && !error
+                ? ` · 共 ${total} 段（${canManage ? "可微调" : "只读"}）`
+                : ""}
             </p>
           </div>
         </div>
@@ -203,14 +271,26 @@ export function DocumentChunksDrawer({
                       {item.location_label}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onOpenChunk(item.chunk_id)}
-                    className="wv-btn-ghost px-2 py-1 text-[length:var(--wv-meta)] text-[var(--wv-accent)] hover:bg-[var(--wv-accent-soft)] font-medium shrink-0"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    查看原文
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {canManage && (
+                      <button
+                        type="button"
+                        onClick={() => void openChunkEditor(item.chunk_id)}
+                        className="wv-btn-ghost px-2 py-1 text-[length:var(--wv-meta)] text-[var(--wv-ink-secondary)] hover:bg-[var(--wv-surface-subtle)]"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        编辑
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onOpenChunk(item.chunk_id)}
+                      className="wv-btn-ghost px-2 py-1 text-[length:var(--wv-meta)] text-[var(--wv-accent)] hover:bg-[var(--wv-accent-soft)] font-medium"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      查看原文
+                    </button>
+                  </div>
                 </div>
                 {item.section_path && (
                   <div className="wv-meta truncate" title={item.section_path}>
@@ -220,6 +300,58 @@ export function DocumentChunksDrawer({
                 <p className="wv-ui text-[var(--wv-ink-secondary)] line-clamp-3 whitespace-pre-wrap break-words">
                   {item.excerpt}
                 </p>
+                {editingChunkId === item.chunk_id && (
+                  <div className="mt-2 rounded-xl border border-[var(--wv-accent-border)] bg-[var(--wv-surface-subtle)] p-3 space-y-2">
+                    <div className="flex items-center justify-between wv-meta">
+                      <span>
+                        分块在线修订（当前 v{chunkRevInfo?.current_revision ?? 0}）
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setEditingChunkId(null)}
+                        className="underline cursor-pointer"
+                      >
+                        收起
+                      </button>
+                    </div>
+                    <textarea
+                      aria-label="分块编辑正文"
+                      rows={4}
+                      value={editDraft}
+                      onChange={(e) => setEditDraft(e.target.value)}
+                      className="wv-input w-full px-2.5 py-1.5 text-[length:var(--wv-meta)]"
+                    />
+                    <input
+                      type="text"
+                      value={editNote}
+                      onChange={(e) => setEditNote(e.target.value)}
+                      placeholder="修订说明（可选）"
+                      className="wv-input w-full px-2.5 py-1 text-[length:var(--wv-meta)]"
+                    />
+                    {editMsg && <div className="wv-meta text-[var(--wv-accent)]">{editMsg}</div>}
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={editBusy}
+                        onClick={() => void saveChunkEdit()}
+                        className="wv-btn-primary min-h-[30px] px-2.5 py-1 text-[length:var(--wv-meta)]"
+                      >
+                        {editBusy ? "保存中…" : "保存并重建局部索引"}
+                      </button>
+                      {(chunkRevInfo?.current_revision ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          disabled={editBusy}
+                          onClick={() => void handleChunkRollback()}
+                          className="wv-btn-secondary min-h-[30px] px-2.5 py-1 text-[length:var(--wv-meta)]"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          回滚原文
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>

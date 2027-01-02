@@ -31,6 +31,7 @@ import {
   type McpServerItem,
   type UserPreferenceItem,
 } from "./api";
+import { MemoryAndMcpPanel } from "./MemoryAndMcpPanel";
 
 const AnswerRenderer = lazy(() =>
   import("../../components/AnswerRenderer").then((m) => ({
@@ -1341,6 +1342,8 @@ export function AgentsPage({ user, spaces }: AgentsPageProps) {
                     ))
                   )}
                 </div>
+
+                <MemoryAndMcpPanel spaces={spaces} onNotice={setNotice} />
               </section>
             )}
 
@@ -1506,6 +1509,8 @@ export function AgentsPage({ user, spaces }: AgentsPageProps) {
                     ))
                   )}
                 </div>
+
+                <MemoryAndMcpPanel spaces={spaces} onNotice={setNotice} />
               </section>
             )}
           </div>

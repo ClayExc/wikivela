@@ -21,6 +21,7 @@ import {
   type SyncSourceItem,
   type SyncTrackedEntry,
 } from "./api";
+import { WebImportPanel } from "./WebImportPanel";
 
 interface IntegrationsPageProps {
   user: UserProfile;
@@ -447,6 +448,11 @@ export function IntegrationsPage({ user, spaces }: IntegrationsPageProps) {
                 </div>
               </section>
             )}
+
+            <WebImportPanel
+              manageableSpaces={manageableSpaces}
+              onNotice={setNotice}
+            />
 
             <div className="space-y-3">
               {loadingSources ? (

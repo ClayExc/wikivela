@@ -604,8 +604,13 @@ export function EnterprisePage({
               </div>
               {formatsInfo && (
                 <>
-                  <div className="rounded-xl bg-[#f4f6fc] px-3.5 py-2.5 text-xs text-[#101f38]">
-                    OCR 服务状态：{formatsInfo.ocr_note}
+                  <div className="rounded-xl bg-[#f4f6fc] px-3.5 py-2.5 text-xs text-[#101f38] space-y-1">
+                    <div>OCR 服务状态：{formatsInfo.ocr_note}</div>
+                    {formatsInfo.sync_vs_async_note && (
+                      <div className="text-[var(--wv-ink-secondary)]">
+                        入口说明：{formatsInfo.sync_vs_async_note}
+                      </div>
+                    )}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                     {formatsInfo.formats.map((f) => (
@@ -651,7 +656,7 @@ export function EnterprisePage({
                   <input
                     type="file"
                     multiple
-                    accept=".md,.txt,.pdf,.docx,.xlsx,.pptx,.csv,.html,.htm"
+                    accept=".md,.txt,.pdf,.docx,.xlsx,.pptx,.csv,.html,.htm,.png,.jpg,.jpeg,.webp"
                     aria-label="选择多格式文档"
                     onChange={(e) =>
                       setUploadFiles(Array.from(e.target.files ?? []))
@@ -719,6 +724,27 @@ export function EnterprisePage({
                       </span>
                       {it.error_message && (
                         <span className="text-rose-700">{it.error_message}</span>
+                      )}
+                      {it.status === "failed" && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const updated = await enterpriseApi.retryBatchItem(
+                                selectedBatch.batch_id,
+                                it.item_id,
+                              );
+                              setSelectedBatch(updated);
+                              await loadIngestion();
+                              setNotice(`已重新处理 ${it.filename}`);
+                            } catch (err) {
+                              setError(err instanceof ApiError ? err.message : "单条重试失败");
+                            }
+                          }}
+                          className="text-[var(--wv-accent)] underline cursor-pointer"
+                        >
+                          重试
+                        </button>
                       )}
                     </div>
                   ))}

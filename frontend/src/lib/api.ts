@@ -408,6 +408,8 @@ export const api = {
       kb_ids: string[];
       document_ids?: string[];
       apply_date?: string | null;
+      as_of_time?: string | null;
+      recipient_scope?: string | null;
       session_id?: string | null;
     },
     handlers: {

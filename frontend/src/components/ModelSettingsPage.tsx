@@ -12,6 +12,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
+import { faqApi, type RerankSettings } from "../features/faq/api";
 import type {
   ModelProbe,
   ModelProvider,
@@ -71,6 +72,14 @@ export function ModelSettingsPage({
 
   const [activating, setActivating] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [rerankCfg, setRerankCfg] = useState<RerankSettings | null>(null);
+  const [rrBaseUrl, setRrBaseUrl] = useState("");
+  const [rrModel, setRrModel] = useState("");
+  const [rrTopN, setRrTopN] = useState(12);
+  const [rrEnabled, setRrEnabled] = useState(false);
+  const [rrRewrite, setRrRewrite] = useState(false);
+  const [rrStatus, setRrStatus] = useState<string | null>(null);
+  const [rrBusy, setRrBusy] = useState(false);
   const [actionBanner, setActionBanner] = useState<{
     kind: "ok" | "err" | "warn";
     title: string;
@@ -99,6 +108,18 @@ export function ModelSettingsPage({
       setProbe(null);
       setTestedSignature(null);
       setProbeExpiresAt(null);
+      // 可选加载 v0.8 Reranker 与查询改写配置（老测试环境返回 404 时静默忽略）
+      faqApi
+        .getRerankSettings()
+        .then((rr) => {
+          setRerankCfg(rr);
+          setRrBaseUrl(rr.base_url);
+          setRrModel(rr.model);
+          setRrTopN(rr.top_n);
+          setRrEnabled(rr.enabled);
+          setRrRewrite(rr.enable_query_rewrite);
+        })
+        .catch(() => setRerankCfg(null));
     } catch (err) {
       if (err instanceof ApiError) {
         setLoadError({ status: err.status, message: err.message });
@@ -766,6 +787,114 @@ export function ModelSettingsPage({
                 </div>
               )}
             </section>
+
+            {/* 区块四：v0.8 可选 Reranker 精排与查询改写（默认关闭，不新增付费调用） */}
+            {rerankCfg && (
+              <section
+                aria-label="精排与查询改写配置"
+                className="pt-6 border-t border-[var(--wv-border)] space-y-4"
+              >
+                <div className="space-y-1">
+                  <h2 className="wv-heading">Reranker 精排与查询改写（可选）</h2>
+                  <p className="wv-meta">
+                    默认关闭。密钥仅从服务端环境变量 <code>WIKIVELA_RERANK_API_KEY</code> 读取；精排超时或异常时自动回退 RRF 排序，不阻断问答。
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[var(--wv-border)] bg-[var(--wv-surface-subtle)] p-4 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <input
+                      value={rrBaseUrl}
+                      onChange={(e) => setRrBaseUrl(e.target.value)}
+                      placeholder="Rerank 服务地址（如 https://api.jina.ai/v1）"
+                      className="wv-input px-3 py-2 text-sm bg-white"
+                    />
+                    <input
+                      value={rrModel}
+                      onChange={(e) => setRrModel(e.target.value)}
+                      placeholder="模型名（如 BAAI/bge-reranker-v2-m3）"
+                      className="wv-input px-3 py-2 text-sm bg-white"
+                    />
+                    <input
+                      type="number"
+                      min={2}
+                      max={30}
+                      value={rrTopN}
+                      onChange={(e) => setRrTopN(Number(e.target.value) || 12)}
+                      placeholder="候选上限 top_n"
+                      className="wv-input px-3 py-2 text-sm bg-white"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-5 text-sm text-[var(--wv-ink)]">
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={rrEnabled}
+                        onChange={(e) => setRrEnabled(e.target.checked)}
+                      />
+                      启用 Reranker 精排
+                    </label>
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={rrRewrite}
+                        onChange={(e) => setRrRewrite(e.target.checked)}
+                      />
+                      启用歧义短追问查询改写（仅模型开启时生效，保留数字/日期/否定护栏）
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={rrBusy || !rrBaseUrl.trim() || !rrModel.trim()}
+                      onClick={async () => {
+                        setRrBusy(true);
+                        setRrStatus(null);
+                        try {
+                          const res = await faqApi.testRerank(rrBaseUrl.trim(), rrModel.trim());
+                          setRrStatus(res.message);
+                        } catch (err) {
+                          setRrStatus(err instanceof ApiError ? err.message : "试连失败");
+                        } finally {
+                          setRrBusy(false);
+                        }
+                      }}
+                      className="wv-btn-secondary"
+                    >
+                      试连 Reranker
+                    </button>
+                    <button
+                      type="button"
+                      disabled={rrBusy}
+                      onClick={async () => {
+                        setRrBusy(true);
+                        setRrStatus(null);
+                        try {
+                          const saved = await faqApi.saveRerankSettings({
+                            revision: rerankCfg.revision,
+                            enabled: rrEnabled,
+                            provider: rerankCfg.provider,
+                            base_url: rrBaseUrl.trim(),
+                            model: rrModel.trim(),
+                            top_n: rrTopN,
+                            enable_query_rewrite: rrRewrite,
+                          });
+                          setRerankCfg(saved);
+                          setRrStatus(`已保存精排与改写配置（修订 v${saved.revision}）`);
+                        } catch (err) {
+                          setRrStatus(err instanceof ApiError ? err.message : "保存失败");
+                        } finally {
+                          setRrBusy(false);
+                        }
+                      }}
+                      className="wv-btn-primary"
+                    >
+                      保存精排设置
+                    </button>
+                    {rrStatus && <span className="wv-meta">{rrStatus}</span>}
+                  </div>
+                </div>
+              </section>
+            )}
           </>
         )}
       </div>

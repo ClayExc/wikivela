@@ -77,6 +77,7 @@ def list_documents(
     q: str | None = Query(default=None),
     status: str | None = Query(default=None),
     tag: str | None = Query(default=None),
+    folder_id: str | None = Query(default=None),
     sort: str = Query(default="updated_desc"),
     include_superseded: bool = Query(default=False),
     user: UserRecord = Depends(get_current_user),
@@ -88,6 +89,7 @@ def list_documents(
         q=q,
         status=status,
         tag=tag,
+        folder_id=folder_id,
         sort=sort,
         include_superseded=include_superseded,
     )

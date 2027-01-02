@@ -120,10 +120,39 @@ def parse_xlsx_document(
             if not non_empty_rows:
                 continue
 
-            header_row_num, headers = non_empty_rows[0]
-            data_rows = non_empty_rows[1:] if len(non_empty_rows) > 1 else []
+            from backend.research.table_parser import (
+                extract_table_metadata,
+                format_table_meta_annotation,
+                merge_multilevel_headers,
+            )
+
+            # 识别顶部单位说明行与尾部脚注行，避免混入数据行并确保每个拆表分块均保留
+            leading_notes: list[str] = []
+            trailing_notes: list[str] = []
+            body_rows = list(non_empty_rows)
+            while len(body_rows) > 1:
+                first_cells = [c for c in body_rows[0][1] if c]
+                if len(first_cells) == 1 and re.search(r"(?:单位|口径|货币|金额)", first_cells[0]):
+                    leading_notes.append(first_cells[0])
+                    body_rows.pop(0)
+                else:
+                    break
+            while len(body_rows) > 1:
+                last_cells = [c for c in body_rows[-1][1] if c]
+                if len(last_cells) == 1 and re.match(r"^(?:注\s*[0-9一二三四五六七八九十]*[:：.]|脚注[:：]|口径说明[:：]|\*)", last_cells[0]):
+                    trailing_notes.insert(0, last_cells[0])
+                    body_rows.pop()
+                else:
+                    break
+
+            header_row_num = body_rows[0][0]
+            headers, data_start = merge_multilevel_headers([r for _, r in body_rows[:2]])
+            data_rows = body_rows[data_start:] if len(body_rows) > data_start else []
+            sheet_surrounding = "\n".join([sheet_name, *leading_notes, *trailing_notes])
             if not data_rows:
                 md = f"### 工作表：{sheet_name}\n\n" + " | ".join(headers)
+                if leading_notes or trailing_notes:
+                    md += "\n\n" + "\n".join([*leading_notes, *trailing_notes])
                 chunks.append(
                     ParsedChunk(
                         chunk_id=f"chk_{uuid.uuid4().hex[:14]}",
@@ -145,7 +174,11 @@ def parse_xlsx_document(
                 start_row = batch[0][0]
                 end_row = batch[-1][0]
                 table_md = _rows_to_markdown_table(headers, [r for _, r in batch])
+                t_meta = extract_table_metadata(table_md, surrounding_text=sheet_surrounding)
+                t_annot = format_table_meta_annotation(t_meta)
                 body = f"### 工作表：{sheet_name}（第 {start_row}-{end_row} 行）\n\n{table_md}"
+                if t_annot:
+                    body = f"{body}\n\n{t_annot}"
                 chunks.append(
                     ParsedChunk(
                         chunk_id=f"chk_{uuid.uuid4().hex[:14]}",

@@ -234,6 +234,8 @@ export interface RetrievalCandidateTrace {
   dense_rank: number | null;
   dense_score: number | null;
   rrf_score: number;
+  initial_rank?: number | null;
+  rerank_score?: number | null;
   final_rank: number | null;
 }
 
@@ -249,7 +251,20 @@ export interface RetrievalTraceView {
   scoped_chunk_count: number;
   bm25_ms: number;
   dense_ms: number;
+  rerank_ms?: number;
   total_ms: number;
+  sparse_backend?: string;
+  rerank_applied?: boolean;
+  rerank_model?: string | null;
+  ranking_source?: string;
+  rerank_called?: boolean;
+  rerank_fallback_reason?: string | null;
+  covered_entities?: string[];
+  missing_entities?: string[];
+  table_scope_warnings?: string[];
+  rewritten_query?: string | null;
+  faq_match?: Record<string, unknown> | null;
+  faq_candidates?: Array<Record<string, unknown>>;
   candidates: RetrievalCandidateTrace[];
 }
 
@@ -281,6 +296,26 @@ export interface ChatResponse {
   citations: CitationItem[];
   clarification_prompt: string | null;
   missing_topics: string[];
+  claim_verifications?: Array<{
+    claim_index: number;
+    claim_text: string;
+    status: "supported" | "missing_evidence" | "conflicting" | string;
+    citation_indices: number[];
+    reason: string;
+  }>;
+  dual_track?: {
+    triggered: boolean;
+    company?: string;
+    latest_report_date?: string;
+    latest_commentary_date?: string;
+  } | null;
+  resolved_context?: {
+    companies?: string[];
+    reporting_periods?: string[];
+    carried_from_history?: boolean;
+  } | null;
+  recipient_scope_applied?: string | null;
+  as_of_time?: string | null;
   retrieval_trace: RetrievalTraceView | null;
 }
 
@@ -311,6 +346,8 @@ export interface SessionMessageView {
   unavailable_versions: VersionBrief[];
   retrieval_trace?: RetrievalTraceView | null;
   clarification_prompt?: string | null;
+  claim_verifications?: ChatResponse["claim_verifications"];
+  dual_track?: ChatResponse["dual_track"];
   created_at: string;
 }
 

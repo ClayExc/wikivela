@@ -32,6 +32,11 @@ from backend.ingestion.enterprise_parsers import (
     parse_pptx_document,
     parse_xlsx_document,
 )
+from backend.ingestion.multimodal_parser import (
+    IMAGE_EXTENSIONS,
+    enrich_document_with_embedded_images,
+    parse_image_document,
+)
 from backend.ingestion.markdown_parser import (
     MarkdownParseError,
     ParsedChunk,
@@ -523,19 +528,21 @@ def parse_document_by_format(
             fallback_policy_code=fallback_policy_code,
         )
     if fmt == "pdf":
-        return parse_pdf_document(
+        doc = parse_pdf_document(
             raw_bytes,
             filename=filename,
             overrides=overrides,
             fallback_policy_code=fallback_policy_code,
         )
+        return enrich_document_with_embedded_images(doc, raw_bytes=raw_bytes, file_format="pdf")
     if fmt == "docx":
-        return parse_docx_document(
+        doc = parse_docx_document(
             raw_bytes,
             filename=filename,
             overrides=overrides,
             fallback_policy_code=fallback_policy_code,
         )
+        return enrich_document_with_embedded_images(doc, raw_bytes=raw_bytes, file_format="docx")
     if fmt == "xlsx":
         return parse_xlsx_document(
             raw_bytes,
@@ -544,12 +551,13 @@ def parse_document_by_format(
             fallback_policy_code=fallback_policy_code,
         )
     if fmt == "pptx":
-        return parse_pptx_document(
+        doc = parse_pptx_document(
             raw_bytes,
             filename=filename,
             overrides=overrides,
             fallback_policy_code=fallback_policy_code,
         )
+        return enrich_document_with_embedded_images(doc, raw_bytes=raw_bytes, file_format="pptx")
     if fmt == "csv":
         return parse_csv_document(
             raw_bytes,
@@ -559,6 +567,13 @@ def parse_document_by_format(
         )
     if fmt in {"html", "htm"}:
         return parse_html_document(
+            raw_bytes,
+            filename=filename,
+            overrides=overrides,
+            fallback_policy_code=fallback_policy_code,
+        )
+    if fmt in IMAGE_EXTENSIONS:
+        return parse_image_document(
             raw_bytes,
             filename=filename,
             overrides=overrides,

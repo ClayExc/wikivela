@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRight, KeyRound, RefreshCw, UserPlus } from "lucide-react";
+import { BookOpen, Bot, FileSearch, ArrowRight, KeyRound, RefreshCw, UserPlus } from "lucide-react";
 import { enterpriseApi, type PublicSsoProvider } from "../features/enterprise/api";
 import { api, ApiError } from "../lib/api";
 import type { UserProfile } from "../types";
-import { BrandMark } from "./BrandMark";
+import { Wordmark } from "./BrandMark";
 
 interface LoginPageProps {
   onLoggedIn: (user: UserProfile) => void;
@@ -127,20 +127,21 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
   return (
     <div className="flex min-h-dvh items-center justify-center bg-[#f6f7fa] px-4 py-8 text-slate-900">
       <div className="grid w-full max-w-[920px] overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-[0_16px_65px_-35px_rgba(20,37,67,0.22)] md:grid-cols-[46%_54%]">
-        <div className="flex flex-col bg-gradient-to-br from-[#f4f6fc] to-[#e9effb]">
-          <div className="p-7 md:p-10 md:pb-0">
-            <div className="flex items-center gap-3">
-              <BrandMark size={32} />
-              <span className="text-2xl font-bold tracking-tight text-[#101f38]">WikiVela</span>
-              <span className="text-base text-vela-800">维拉</span>
-            </div>
-            <h1 className="mt-10 hidden text-3xl font-semibold leading-[1.5] text-[#101f38] md:block">
-              企业知识库<br />与智能问答平台
-            </h1>
+        <div className="flex flex-col justify-center bg-[#fcfbf8] p-7 md:px-11 md:py-16">
+          <div className="flex items-center gap-4">
+            <Wordmark width={162} />
+            <span className="text-lg tracking-widest text-[#132743]">维拉</span>
           </div>
-          <svg aria-hidden="true" viewBox="656 0 544 410" className="mt-auto hidden w-full md:block" style={{ maskImage: "linear-gradient(transparent, black 15%)" }}>
-            <image href="/wikivela.svg" width="1200" height="410" />
-          </svg>
+          <div className="hidden md:block">
+            <h1 className="mt-12 text-[2.25rem] leading-[1.35] text-[#132743]" style={{fontFamily: '"Songti SC", SimSun, serif'}}>
+              企业知识库<br /><span className="text-[#996a2c]">与智能助手</span>
+            </h1>
+            <ul className="mt-10 space-y-4 text-sm text-slate-700">
+              <li className="flex items-center gap-3"><FileSearch size={18} className="text-[#996a2c]" />跨库查找资料，定位原文</li>
+              <li className="flex items-center gap-3"><BookOpen size={18} className="text-[#996a2c]" />将多份文档整理成团队 Wiki</li>
+              <li className="flex items-center gap-3"><Bot size={18} className="text-[#996a2c]" />用业务助手处理多步任务</li>
+            </ul>
+          </div>
         </div>
         <div className="my-auto px-7 py-9 sm:px-12 md:px-14">
           {checkingInit ? (

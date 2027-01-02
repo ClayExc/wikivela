@@ -1,0 +1,85 @@
+{
+  "title": "WikiVela 1.0 Service & RAG Observability",
+  "uid": "wikivela-v1-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Service Readiness",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "targets": [{ "expr": "wikivela_ready", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Active / Failed Background Jobs",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "targets": [{ "expr": "wikivela_background_jobs", "legendFormat": "{{state}}", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "HTTP P95 Latency by Route Group (s)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(wikivela_http_request_duration_seconds_bucket[5m])) by (le, route))",
+          "legendFormat": "{{route}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Retrieval Mean Latency & Cache Hit Ratio",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "targets": [
+        {
+          "expr": "rate(wikivela_retrieval_duration_seconds_sum[5m]) / clamp_min(rate(wikivela_retrieval_duration_seconds_count[5m]), 1e-6)",
+          "legendFormat": "avg_sec:{{mode}}",
+          "refId": "A"
+        },
+        {
+          "expr": "rate(wikivela_retrieval_cache_total{result=\"hit\"}[5m]) / clamp_min(sum(rate(wikivela_retrieval_cache_total[5m])), 1e-6)",
+          "legendFormat": "cache_hit_ratio",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "LLM & Reranker Calls by Outcome",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "targets": [
+        {
+          "expr": "sum(rate(wikivela_model_calls_total[5m])) by (kind, outcome)",
+          "legendFormat": "{{kind}}:{{outcome}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Model Token Consumption & Unknown Usage",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "targets": [
+        {
+          "expr": "sum(rate(wikivela_model_tokens_total[5m])) by (kind, token_type)",
+          "legendFormat": "{{kind}}:{{token_type}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(wikivela_model_usage_unknown_total[5m])) by (kind)",
+          "legendFormat": "unknown:{{kind}}",
+          "refId": "B"
+        }
+      ]
+    }
+  ]
+}

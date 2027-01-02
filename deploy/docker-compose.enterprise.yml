@@ -1,0 +1,105 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: ${WIKIVELA_PG_DB:-wikivela}
+      POSTGRES_USER: ${WIKIVELA_PG_USER:-wikivela}
+      POSTGRES_PASSWORD: ${WIKIVELA_PG_PASSWORD:-change_me_in_prod}
+    volumes:
+      - wikivela_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${WIKIVELA_PG_USER:-wikivela} -d ${WIKIVELA_PG_DB:-wikivela}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:RELEASE.2025-02-28T09-55-16Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${WIKIVELA_S3_ACCESS_KEY:-wikivela_minio}
+      MINIO_ROOT_PASSWORD: ${WIKIVELA_S3_SECRET_KEY:-change_me_minio_secret}
+    volumes:
+      - wikivela_minio_data:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    env_file:
+      - path: .env.deploy
+        required: false
+    environment:
+      WIKIVELA_DATA_DIR: /data
+      WIKIVELA_HOST: 0.0.0.0
+      WIKIVELA_PORT: 8100
+      WIKIVELA_DB_BACKEND: ${WIKIVELA_DB_BACKEND:-sqlite}
+      WIKIVELA_PG_DSN: postgresql://${WIKIVELA_PG_USER:-wikivela}:${WIKIVELA_PG_PASSWORD:-change_me_in_prod}@postgres:5432/${WIKIVELA_PG_DB:-wikivela}
+      WIKIVELA_BLOB_BACKEND: s3
+      WIKIVELA_S3_ENDPOINT_URL: http://minio:9000
+      WIKIVELA_S3_BUCKET: ${WIKIVELA_S3_BUCKET:-wikivela}
+      WIKIVELA_S3_ACCESS_KEY: ${WIKIVELA_S3_ACCESS_KEY:-wikivela_minio}
+      WIKIVELA_S3_SECRET_KEY: ${WIKIVELA_S3_SECRET_KEY:-change_me_minio_secret}
+    ports:
+      - "8100:8100"
+    volumes:
+      - wikivela_ent_data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health/ready', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    env_file:
+      - path: .env.deploy
+        required: false
+    environment:
+      WIKIVELA_DATA_DIR: /data
+      WIKIVELA_BLOB_BACKEND: s3
+      WIKIVELA_S3_ENDPOINT_URL: http://minio:9000
+      WIKIVELA_S3_BUCKET: ${WIKIVELA_S3_BUCKET:-wikivela}
+      WIKIVELA_S3_ACCESS_KEY: ${WIKIVELA_S3_ACCESS_KEY:-wikivela_minio}
+      WIKIVELA_S3_SECRET_KEY: ${WIKIVELA_S3_SECRET_KEY:-change_me_minio_secret}
+    volumes:
+      - wikivela_ent_data:/data
+    command: ["python", "-m", "backend.jobs.worker", "--interval", "5"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.frontend
+    ports:
+      - "3100:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  wikivela_pg_data:
+  wikivela_minio_data:
+  wikivela_ent_data:

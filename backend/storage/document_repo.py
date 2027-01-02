@@ -110,78 +110,282 @@ def format_location_label(
     return f"第 {line_start}-{line_end} 行"
 
 
+class _ScopedChunkList(list):
+    """兼容 list[ChunkRow] 的授权分块列表，附带按 version_id 预分组视图；若被原地修改则自动撤销预分组标记。"""
+
+    def __init__(
+        self,
+        chunks: Sequence[ChunkRow],
+        version_groups: tuple[tuple[str, tuple[ChunkRow, ...]], ...] | None = None,
+    ):
+        super().__init__(chunks)
+        self.version_groups = version_groups
+
+    def sort(self, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
+        self.version_groups = None
+        super().sort(*args, **kwargs)
+
+    def reverse(self) -> None:
+        self.version_groups = None
+        super().reverse()
+
+    def append(self, item: Any) -> None:
+        self.version_groups = None
+        super().append(item)
+
+    def extend(self, items: Any) -> None:
+        self.version_groups = None
+        super().extend(items)
+
+    def clear(self) -> None:
+        self.version_groups = None
+        super().clear()
+
+
 class DocumentRepository:
     def __init__(self, db: Database):
         self.db = db
         self._chunk_cache_lock = threading.RLock()
-        self._chunk_cache_epoch = -1
-        self._version_chunks_cache: OrderedDict[str, tuple[ChunkRow, ...]] = OrderedDict()
-        self._kb_versions_cache: OrderedDict[tuple[str, ...], list[dict]] = OrderedDict()
+        # 按 version_id 与 kb_id 独立跟踪 epoch，写入单份文档不失效未变版本与其他知识库
+        self._version_chunks_cache: OrderedDict[str, tuple[int, tuple[ChunkRow, ...]]] = OrderedDict()
+        self._kb_versions_cache: OrderedDict[str, tuple[int, tuple[dict, ...]]] = OrderedDict()
+        self._scoped_chunks_cache: OrderedDict[
+            tuple[tuple[str, int], ...],
+            tuple[tuple[ChunkRow, ...], tuple[tuple[str, tuple[ChunkRow, ...]], ...]],
+        ] = OrderedDict()
+        self.has_fts5: bool = False
         self._ensure_cache_epoch_triggers()
+        self._ensure_fts5_support()
 
-    def _read_cache_epoch(self) -> int:
+    @staticmethod
+    def _chunked(items: Sequence[str], size: int = 900) -> list[list[str]]:
+        return [list(items[i : i + size]) for i in range(0, len(items), size)]
+
+    def _read_version_epochs(self, version_ids: Sequence[str]) -> dict[str, int]:
+        if not version_ids:
+            return {}
+        epochs: dict[str, int] = {vid: 0 for vid in version_ids}
         with self.db.connect() as conn:
-            ep_row = conn.execute(
-                "SELECT epoch FROM chunk_cache_epoch WHERE id = 1"
-            ).fetchone()
-        return int(ep_row["epoch"]) if ep_row else 0
+            for batch in self._chunked(version_ids):
+                placeholders = ",".join("?" for _ in batch)
+                rows = conn.execute(
+                    f"SELECT version_id, epoch FROM version_cache_epochs WHERE version_id IN ({placeholders})",
+                    batch,
+                ).fetchall()
+                for r in rows:
+                    epochs[r["version_id"]] = int(r["epoch"])
+        return epochs
+
+    def _read_kb_epochs(self, kb_ids: Sequence[str]) -> dict[str, int]:
+        if not kb_ids:
+            return {}
+        epochs: dict[str, int] = {kid: 0 for kid in kb_ids}
+        with self.db.connect() as conn:
+            for batch in self._chunked(kb_ids):
+                placeholders = ",".join("?" for _ in batch)
+                rows = conn.execute(
+                    f"SELECT kb_id, epoch FROM kb_cache_epochs WHERE kb_id IN ({placeholders})",
+                    batch,
+                ).fetchall()
+                for r in rows:
+                    epochs[r["kb_id"]] = int(r["epoch"])
+        return epochs
 
     def _ensure_cache_epoch_triggers(self) -> None:
-        """建立轻量触发器，确保任意对分块/文档/版本的写入（含直接 SQL）自动失效内存缓存。"""
+        """建立按 version_id 与 kb_id 细粒度失效的触发器（兼容 ORM 与直接 SQL 写入）。"""
         with self.db.connect() as conn:
             conn.executescript(
                 """
-                CREATE TABLE IF NOT EXISTS chunk_cache_epoch (
-                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                CREATE TABLE IF NOT EXISTS version_cache_epochs (
+                    version_id TEXT PRIMARY KEY,
                     epoch INTEGER NOT NULL DEFAULT 1
                 );
-                INSERT OR IGNORE INTO chunk_cache_epoch (id, epoch) VALUES (1, 1);
+                CREATE TABLE IF NOT EXISTS kb_cache_epochs (
+                    kb_id TEXT PRIMARY KEY,
+                    epoch INTEGER NOT NULL DEFAULT 1
+                );
 
-                CREATE TRIGGER IF NOT EXISTS trg_chunks_epoch_ins
+                CREATE TRIGGER IF NOT EXISTS trg_v_chunks_ins
                 AFTER INSERT ON chunks BEGIN
-                    UPDATE chunk_cache_epoch SET epoch = epoch + 1 WHERE id = 1;
+                    UPDATE version_cache_epochs SET epoch = epoch + 1 WHERE version_id = NEW.version_id;
+                    INSERT OR IGNORE INTO version_cache_epochs (version_id, epoch) VALUES (NEW.version_id, 2);
                 END;
-                CREATE TRIGGER IF NOT EXISTS trg_chunks_epoch_upd
+                CREATE TRIGGER IF NOT EXISTS trg_v_chunks_upd
                 AFTER UPDATE ON chunks BEGIN
-                    UPDATE chunk_cache_epoch SET epoch = epoch + 1 WHERE id = 1;
+                    UPDATE version_cache_epochs SET epoch = epoch + 1 WHERE version_id IN (OLD.version_id, NEW.version_id);
+                    INSERT OR IGNORE INTO version_cache_epochs (version_id, epoch) VALUES (OLD.version_id, 2);
+                    INSERT OR IGNORE INTO version_cache_epochs (version_id, epoch) VALUES (NEW.version_id, 2);
                 END;
-                CREATE TRIGGER IF NOT EXISTS trg_chunks_epoch_del
+                CREATE TRIGGER IF NOT EXISTS trg_v_chunks_del
                 AFTER DELETE ON chunks BEGIN
-                    UPDATE chunk_cache_epoch SET epoch = epoch + 1 WHERE id = 1;
+                    UPDATE version_cache_epochs SET epoch = epoch + 1 WHERE version_id = OLD.version_id;
+                    INSERT OR IGNORE INTO version_cache_epochs (version_id, epoch) VALUES (OLD.version_id, 2);
                 END;
-                CREATE TRIGGER IF NOT EXISTS trg_docver_epoch_ins
+
+                CREATE TRIGGER IF NOT EXISTS trg_v_docver_ins
                 AFTER INSERT ON document_versions BEGIN
-                    UPDATE chunk_cache_epoch SET epoch = epoch + 1 WHERE id = 1;
+                    UPDATE version_cache_epochs SET epoch = epoch + 1 WHERE version_id = NEW.version_id;
+                    INSERT OR IGNORE INTO version_cache_epochs (version_id, epoch) VALUES (NEW.version_id, 2);
+                    UPDATE kb_cache_epochs SET epoch = epoch + 1 WHERE kb_id = NEW.kb_id;
+                    INSERT OR IGNORE INTO kb_cache_epochs (kb_id, epoch) VALUES (NEW.kb_id, 2);
                 END;
-                CREATE TRIGGER IF NOT EXISTS trg_docver_epoch_upd
+                CREATE TRIGGER IF NOT EXISTS trg_v_docver_upd
                 AFTER UPDATE ON document_versions BEGIN
-                    UPDATE chunk_cache_epoch SET epoch = epoch + 1 WHERE id = 1;
+                    UPDATE version_cache_epochs SET epoch = epoch + 1 WHERE version_id IN (OLD.version_id, NEW.version_id);
+                    INSERT OR IGNORE INTO version_cache_epochs (version_id, epoch) VALUES (OLD.version_id, 2);
+                    INSERT OR IGNORE INTO version_cache_epochs (version_id, epoch) VALUES (NEW.version_id, 2);
+                    UPDATE kb_cache_epochs SET epoch = epoch + 1 WHERE kb_id IN (OLD.kb_id, NEW.kb_id);
+                    INSERT OR IGNORE INTO kb_cache_epochs (kb_id, epoch) VALUES (OLD.kb_id, 2);
+                    INSERT OR IGNORE INTO kb_cache_epochs (kb_id, epoch) VALUES (NEW.kb_id, 2);
                 END;
-                CREATE TRIGGER IF NOT EXISTS trg_docver_epoch_del
+                CREATE TRIGGER IF NOT EXISTS trg_v_docver_del
                 AFTER DELETE ON document_versions BEGIN
-                    UPDATE chunk_cache_epoch SET epoch = epoch + 1 WHERE id = 1;
+                    UPDATE version_cache_epochs SET epoch = epoch + 1 WHERE version_id = OLD.version_id;
+                    INSERT OR IGNORE INTO version_cache_epochs (version_id, epoch) VALUES (OLD.version_id, 2);
+                    UPDATE kb_cache_epochs SET epoch = epoch + 1 WHERE kb_id = OLD.kb_id;
+                    INSERT OR IGNORE INTO kb_cache_epochs (kb_id, epoch) VALUES (OLD.kb_id, 2);
                 END;
-                CREATE TRIGGER IF NOT EXISTS trg_docs_epoch_ins
+
+                CREATE TRIGGER IF NOT EXISTS trg_v_docs_ins
                 AFTER INSERT ON documents BEGIN
-                    UPDATE chunk_cache_epoch SET epoch = epoch + 1 WHERE id = 1;
+                    UPDATE kb_cache_epochs SET epoch = epoch + 1 WHERE kb_id = NEW.kb_id;
+                    INSERT OR IGNORE INTO kb_cache_epochs (kb_id, epoch) VALUES (NEW.kb_id, 2);
                 END;
-                CREATE TRIGGER IF NOT EXISTS trg_docs_epoch_upd
+                CREATE TRIGGER IF NOT EXISTS trg_v_docs_upd
                 AFTER UPDATE ON documents BEGIN
-                    UPDATE chunk_cache_epoch SET epoch = epoch + 1 WHERE id = 1;
+                    UPDATE kb_cache_epochs SET epoch = epoch + 1 WHERE kb_id IN (OLD.kb_id, NEW.kb_id);
+                    INSERT OR IGNORE INTO kb_cache_epochs (kb_id, epoch) VALUES (OLD.kb_id, 2);
+                    INSERT OR IGNORE INTO kb_cache_epochs (kb_id, epoch) VALUES (NEW.kb_id, 2);
+                    UPDATE version_cache_epochs SET epoch = epoch + 1
+                    WHERE version_id IN (SELECT version_id FROM document_versions WHERE doc_id = NEW.doc_id);
+                    INSERT OR IGNORE INTO version_cache_epochs (version_id, epoch)
+                    SELECT version_id, 2 FROM document_versions WHERE doc_id = NEW.doc_id;
                 END;
-                CREATE TRIGGER IF NOT EXISTS trg_docs_epoch_del
+                CREATE TRIGGER IF NOT EXISTS trg_v_docs_del
                 AFTER DELETE ON documents BEGIN
-                    UPDATE chunk_cache_epoch SET epoch = epoch + 1 WHERE id = 1;
+                    UPDATE kb_cache_epochs SET epoch = epoch + 1 WHERE kb_id = OLD.kb_id;
+                    INSERT OR IGNORE INTO kb_cache_epochs (kb_id, epoch) VALUES (OLD.kb_id, 2);
+                    UPDATE version_cache_epochs SET epoch = epoch + 1
+                    WHERE version_id IN (SELECT version_id FROM document_versions WHERE doc_id = OLD.doc_id);
+                    INSERT OR IGNORE INTO version_cache_epochs (version_id, epoch)
+                    SELECT version_id, 2 FROM document_versions WHERE doc_id = OLD.doc_id;
                 END;
                 """
             )
 
+    def _ensure_fts5_support(self) -> None:
+        """探测并按需初始化 FTS5 旁路对照表；环境不支持 FTS5 时自动回退，不阻断启动。"""
+        try:
+            with self.db.connect() as conn:
+                conn.execute(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+                        chunk_id UNINDEXED,
+                        version_id UNINDEXED,
+                        kb_id UNINDEXED,
+                        tokens,
+                        tokenize='unicode61'
+                    )
+                    """
+                )
+            self.has_fts5 = True
+        except sqlite3.OperationalError:
+            self.has_fts5 = False
+
+    def sync_fts5_for_versions(self, version_ids: Sequence[str] | None = None) -> int:
+        """同步或回填指定版本（或全部就绪版本）的 FTS5 旁路分词表，保留精确编码与中文分词。"""
+        if not self.has_fts5:
+            return 0
+        from backend.retrieval.hybrid_retriever import tokenize_for_bm25
+
+        with self.db.connect() as conn:
+            if version_ids is None:
+                conn.execute("DELETE FROM chunks_fts")
+                rows = conn.execute(
+                    """
+                    SELECT c.chunk_id, c.version_id, c.kb_id, c.section_path, c.clause_code, c.content,
+                           d.policy_code, d.title AS doc_title
+                    FROM chunks c
+                    JOIN document_versions v ON v.version_id = c.version_id
+                    JOIN documents d ON d.doc_id = c.doc_id
+                    WHERE v.index_status = 'ready' AND v.is_active = 1
+                    """
+                ).fetchall()
+            else:
+                vids = list(dict.fromkeys(version_ids))
+                if not vids:
+                    return 0
+                rows = []
+                for batch in self._chunked(vids):
+                    ph = ",".join("?" for _ in batch)
+                    conn.execute(f"DELETE FROM chunks_fts WHERE version_id IN ({ph})", batch)
+                    rows.extend(
+                        conn.execute(
+                            f"""
+                            SELECT c.chunk_id, c.version_id, c.kb_id, c.section_path, c.clause_code, c.content,
+                                   d.policy_code, d.title AS doc_title
+                            FROM chunks c
+                            JOIN document_versions v ON v.version_id = c.version_id
+                            JOIN documents d ON d.doc_id = c.doc_id
+                            WHERE c.version_id IN ({ph}) AND v.index_status = 'ready'
+                            """,
+                            batch,
+                        ).fetchall()
+                    )
+            if rows:
+                payload = []
+                for r in rows:
+                    raw = f"{r['policy_code']} {r['doc_title']} {r['section_path']} {r['clause_code']} {r['content']}"
+                    tok_str = " ".join(tokenize_for_bm25(raw))
+                    payload.append((r["chunk_id"], r["version_id"], r["kb_id"], tok_str))
+                conn.executemany(
+                    "INSERT INTO chunks_fts (chunk_id, version_id, kb_id, tokens) VALUES (?, ?, ?, ?)",
+                    payload,
+                )
+            return len(rows)
+
+    def search_fts5_chunk_ids(
+        self, query_tokens: Sequence[str], version_ids: Sequence[str], limit: int = 80
+    ) -> set[str]:
+        """在严格授权 version_id 白名单内执行 FTS5 候选召回（先过滤后截断，绝不越权）。"""
+        if not self.has_fts5 or not query_tokens or not version_ids:
+            return set()
+        safe_terms = [
+            '"' + t.replace('"', "") + '"'
+            for t in dict.fromkeys(query_tokens)
+            if t.strip()
+        ][:24]
+        if not safe_terms:
+            return set()
+        match_expr = " OR ".join(safe_terms)
+        out: set[str] = set()
+        with self.db.connect() as conn:
+            for batch in self._chunked(list(dict.fromkeys(version_ids))):
+                ph = ",".join("?" for _ in batch)
+                try:
+                    rows = conn.execute(
+                        f"""
+                        SELECT chunk_id FROM chunks_fts
+                        WHERE chunks_fts MATCH ? AND version_id IN ({ph})
+                        ORDER BY bm25(chunks_fts) ASC
+                        LIMIT ?
+                        """,
+                        [match_expr, *batch, max(10, int(limit))],
+                    ).fetchall()
+                    for r in rows:
+                        out.add(r["chunk_id"])
+                except sqlite3.OperationalError:
+                    continue
+        return out
+
     @staticmethod
     def _enrich_version_dict(row: sqlite3.Row) -> dict:
         data = dict(row)
-        data["tags"] = json.loads(data.pop("tags_json", "[]") or "[]")
-        data["source_meta"] = json.loads(
-            data.pop("source_meta_json", "{}") or "{}"
+        raw_tags = data.pop("tags_json", "[]")
+        data["tags"] = [] if not raw_tags or raw_tags == "[]" else json.loads(raw_tags)
+        raw_meta = data.pop("source_meta_json", "{}")
+        data["source_meta"] = (
+            {} if not raw_meta or raw_meta == "{}" else json.loads(raw_meta)
         )
         data["is_active"] = bool(data.get("is_active", 1))
         data["has_explicit_policy_code"] = bool(
@@ -957,41 +1161,59 @@ class DocumentRepository:
 
         if not kb_ids:
             return []
-        key = tuple(sorted(set(kb_ids)))
-        current_epoch = self._read_cache_epoch()
-        with self._chunk_cache_lock:
-            if current_epoch != self._chunk_cache_epoch:
-                self._version_chunks_cache.clear()
-                self._kb_versions_cache.clear()
-                self._chunk_cache_epoch = current_epoch
-            cached = self._kb_versions_cache.get(key)
-            if cached is not None:
-                self._kb_versions_cache.move_to_end(key)
-                return list(cached)
+        unique_kbs = sorted(set(kb_ids))
+        kb_epochs = self._read_kb_epochs(unique_kbs)
 
-        placeholders = ",".join("?" for _ in key)
-        with self.db.connect() as conn:
-            rows = conn.execute(
-                f"""
-                SELECT v.*, d.policy_code, d.title, d.category, d.date_basis,
-                       d.tags_json, d.has_explicit_policy_code, d.summary
-                FROM document_versions v
-                JOIN documents d ON d.doc_id = v.doc_id
-                WHERE v.kb_id IN ({placeholders})
-                  AND v.index_status != 'deleted'
-                  AND v.is_active = 1
-                ORDER BY d.policy_code ASC, v.effective_from ASC, v.created_at ASC
-                """,
-                list(key),
-            ).fetchall()
-        enriched = [self._enrich_version_dict(r) for r in rows]
+        missing_kbs: list[str] = []
         with self._chunk_cache_lock:
-            if current_epoch == self._chunk_cache_epoch:
-                self._kb_versions_cache[key] = enriched
-                self._kb_versions_cache.move_to_end(key)
-                while len(self._kb_versions_cache) > 128:
+            for kid in unique_kbs:
+                entry = self._kb_versions_cache.get(kid)
+                if entry is None or entry[0] != kb_epochs[kid]:
+                    missing_kbs.append(kid)
+
+        if missing_kbs:
+            fetched_by_kb: dict[str, list[dict]] = {kid: [] for kid in missing_kbs}
+            with self.db.connect() as conn:
+                for batch in self._chunked(missing_kbs):
+                    placeholders = ",".join("?" for _ in batch)
+                    rows = conn.execute(
+                        f"""
+                        SELECT v.*, d.policy_code, d.title, d.category, d.date_basis,
+                               d.tags_json, d.has_explicit_policy_code, d.summary
+                        FROM document_versions v
+                        JOIN documents d ON d.doc_id = v.doc_id
+                        WHERE v.kb_id IN ({placeholders})
+                          AND v.index_status != 'deleted'
+                          AND v.is_active = 1
+                        ORDER BY d.policy_code ASC, v.effective_from ASC, v.created_at ASC
+                        """,
+                        batch,
+                    ).fetchall()
+                    for r in rows:
+                        fetched_by_kb[r["kb_id"]].append(self._enrich_version_dict(r))
+            with self._chunk_cache_lock:
+                for kid, items in fetched_by_kb.items():
+                    self._kb_versions_cache[kid] = (kb_epochs[kid], tuple(items))
+                    self._kb_versions_cache.move_to_end(kid)
+                while len(self._kb_versions_cache) > 256:
                     self._kb_versions_cache.popitem(last=False)
-        return list(enriched)
+
+        merged: list[dict] = []
+        with self._chunk_cache_lock:
+            for kid in unique_kbs:
+                entry = self._kb_versions_cache.get(kid)
+                if entry is not None:
+                    self._kb_versions_cache.move_to_end(kid)
+                    merged.extend(entry[1])
+        if len(unique_kbs) > 1:
+            merged.sort(
+                key=lambda x: (
+                    x["policy_code"],
+                    x.get("effective_from") or "",
+                    x["created_at"],
+                )
+            )
+        return merged
 
     def list_jobs_for_version(self, version_id: str) -> list[dict]:
         with self.db.connect() as conn:
@@ -1052,87 +1274,107 @@ class DocumentRepository:
         if not version_ids:
             return []
         unique_vids = sorted(set(version_ids))
-        current_epoch = self._read_cache_epoch()
+        ver_epochs = self._read_version_epochs(unique_vids)
+        scope_key = tuple((vid, ver_epochs[vid]) for vid in unique_vids)
 
+        missing: list[str] = []
         with self._chunk_cache_lock:
-            if current_epoch != self._chunk_cache_epoch:
-                self._version_chunks_cache.clear()
-                self._kb_versions_cache.clear()
-                self._chunk_cache_epoch = current_epoch
-
-            missing = [
-                vid for vid in unique_vids if vid not in self._version_chunks_cache
-            ]
-            if not missing:
-                result: list[ChunkRow] = []
-                for vid in unique_vids:
-                    result.extend(self._version_chunks_cache[vid])
-                return result
-
-        # 仅对未命中版本查库，不阻塞并发读锁
-        placeholders = ",".join("?" for _ in missing)
-        with self.db.connect() as conn:
-            rows = conn.execute(
-                f"""
-                SELECT
-                    c.*,
-                    d.title AS doc_title,
-                    d.policy_code,
-                    d.date_basis,
-                    v.version_label,
-                    v.effective_from,
-                    v.effective_to
-                FROM chunks c
-                JOIN document_versions v ON v.version_id = c.version_id
-                JOIN documents d ON d.doc_id = c.doc_id
-                WHERE c.version_id IN ({placeholders})
-                  AND v.index_status = 'ready'
-                ORDER BY c.version_id ASC, c.chunk_index ASC
-                """,
-                missing,
-            ).fetchall()
-        grouped: dict[str, list[ChunkRow]] = {vid: [] for vid in missing}
-        for r in rows:
-            grouped[r["version_id"]].append(
-                ChunkRow(
-                    chunk_id=r["chunk_id"],
-                    version_id=r["version_id"],
-                    doc_id=r["doc_id"],
-                    kb_id=r["kb_id"],
-                    chunk_index=r["chunk_index"],
-                    clause_code=r["clause_code"],
-                    section_path=r["section_path"],
-                    heading=r["heading"],
-                    content=r["content"],
-                    parent_content=r["parent_content"],
-                    line_start=r["line_start"],
-                    line_end=r["line_end"],
-                    vector=np.frombuffer(
-                        r["vector_blob"], dtype=np.float32
-                    ).copy(),
-                    embedding_backend=r["embedding_backend"],
-                    doc_title=r["doc_title"],
-                    policy_code=r["policy_code"],
-                    version_label=r["version_label"],
-                    effective_from=r["effective_from"],
-                    effective_to=r["effective_to"],
-                    date_basis=r["date_basis"],
-                )
-            )
-        with self._chunk_cache_lock:
-            if current_epoch == self._chunk_cache_epoch:
-                for vid, items in grouped.items():
-                    self._version_chunks_cache[vid] = tuple(items)
-                    self._version_chunks_cache.move_to_end(vid)
-                while len(self._version_chunks_cache) > 4096:
-                    self._version_chunks_cache.popitem(last=False)
-            result = []
+            cached_scope = self._scoped_chunks_cache.get(scope_key)
+            if cached_scope is not None:
+                self._scoped_chunks_cache.move_to_end(scope_key)
+                return _ScopedChunkList(cached_scope[0], cached_scope[1])
             for vid in unique_vids:
-                result.extend(
-                    self._version_chunks_cache.get(vid)
-                    or tuple(grouped.get(vid, ()))
-                )
-            return result
+                entry = self._version_chunks_cache.get(vid)
+                if entry is None or entry[0] != ver_epochs[vid]:
+                    missing.append(vid)
+            if not missing:
+                groups: list[tuple[str, tuple[ChunkRow, ...]]] = []
+                flat: list[ChunkRow] = []
+                for vid in unique_vids:
+                    v_tuple = self._version_chunks_cache[vid][1]
+                    if v_tuple:
+                        groups.append((vid, v_tuple))
+                        flat.extend(v_tuple)
+                flat_t = tuple(flat)
+                groups_t = tuple(groups)
+                self._scoped_chunks_cache[scope_key] = (flat_t, groups_t)
+                self._scoped_chunks_cache.move_to_end(scope_key)
+                while len(self._scoped_chunks_cache) > 16:
+                    self._scoped_chunks_cache.popitem(last=False)
+                return _ScopedChunkList(flat_t, groups_t)
+
+        # 仅对新增或 epoch 发生变更的版本查库，未变版本零 BLOB 读取
+        grouped: dict[str, list[ChunkRow]] = {vid: [] for vid in missing}
+        with self.db.connect() as conn:
+            for batch in self._chunked(missing):
+                placeholders = ",".join("?" for _ in batch)
+                rows = conn.execute(
+                    f"""
+                    SELECT
+                        c.*,
+                        d.title AS doc_title,
+                        d.policy_code,
+                        d.date_basis,
+                        v.version_label,
+                        v.effective_from,
+                        v.effective_to
+                    FROM chunks c
+                    JOIN document_versions v ON v.version_id = c.version_id
+                    JOIN documents d ON d.doc_id = c.doc_id
+                    WHERE c.version_id IN ({placeholders})
+                      AND v.index_status = 'ready'
+                    ORDER BY c.version_id ASC, c.chunk_index ASC
+                    """,
+                    batch,
+                ).fetchall()
+                for r in rows:
+                    grouped[r["version_id"]].append(
+                        ChunkRow(
+                            chunk_id=r["chunk_id"],
+                            version_id=r["version_id"],
+                            doc_id=r["doc_id"],
+                            kb_id=r["kb_id"],
+                            chunk_index=r["chunk_index"],
+                            clause_code=r["clause_code"],
+                            section_path=r["section_path"],
+                            heading=r["heading"],
+                            content=r["content"],
+                            parent_content=r["parent_content"],
+                            line_start=r["line_start"],
+                            line_end=r["line_end"],
+                            vector=np.frombuffer(
+                                r["vector_blob"], dtype=np.float32
+                            ).copy(),
+                            embedding_backend=r["embedding_backend"],
+                            doc_title=r["doc_title"],
+                            policy_code=r["policy_code"],
+                            version_label=r["version_label"],
+                            effective_from=r["effective_from"],
+                            effective_to=r["effective_to"],
+                            date_basis=r["date_basis"],
+                        )
+                    )
+        with self._chunk_cache_lock:
+            for vid, items in grouped.items():
+                self._version_chunks_cache[vid] = (ver_epochs[vid], tuple(items))
+                self._version_chunks_cache.move_to_end(vid)
+            while len(self._version_chunks_cache) > 8192:
+                self._version_chunks_cache.popitem(last=False)
+            groups = []
+            flat = []
+            for vid in unique_vids:
+                entry = self._version_chunks_cache.get(vid)
+                v_tuple = entry[1] if entry is not None else tuple(grouped.get(vid, ()))
+                if v_tuple:
+                    groups.append((vid, v_tuple))
+                    flat.extend(v_tuple)
+            flat_t = tuple(flat)
+            groups_t = tuple(groups)
+            self._scoped_chunks_cache[scope_key] = (flat_t, groups_t)
+            self._scoped_chunks_cache.move_to_end(scope_key)
+            while len(self._scoped_chunks_cache) > 16:
+                self._scoped_chunks_cache.popitem(last=False)
+            return _ScopedChunkList(flat_t, groups_t)
 
     def list_chunks_for_version(self, version_id: str) -> list[dict]:
         with self.db.connect() as conn:

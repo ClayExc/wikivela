@@ -149,27 +149,43 @@ def _split_section_text(
             chunks.append(buffer.strip())
             buffer = ""
 
-    for para in paragraphs:
+    for para_idx, para in enumerate(paragraphs):
         para_lines = [ln for ln in para.splitlines() if ln.strip()]
         is_table = (
             len(para_lines) >= 3
             and para_lines[0].lstrip().startswith("|")
             and re.match(r"^\s*\|[\s:\-|]+\|\s*$", para_lines[1]) is not None
         )
-        if is_table and len(para) > max_chars:
-            flush()
-            header = para_lines[:2]
-            current = list(header)
-            for row in para_lines[2:]:
-                candidate = "\n".join([*current, row])
-                if len(candidate) > max_chars and len(current) > len(header):
-                    chunks.append("\n".join(current))
-                    current = [*header, row]
-                else:
-                    current.append(row)
-            if len(current) > len(header):
-                chunks.append("\n".join(current))
-            continue
+        if is_table:
+            from backend.research.table_parser import (
+                extract_table_metadata,
+                format_table_meta_annotation,
+            )
+
+            prev_para = paragraphs[para_idx - 1] if para_idx > 0 else ""
+            next_para = paragraphs[para_idx + 1] if para_idx + 1 < len(paragraphs) else ""
+            surrounding = f"{prev_para}\n{next_para}".strip()
+            t_meta = extract_table_metadata(para, surrounding_text=surrounding)
+            t_annot = format_table_meta_annotation(t_meta)
+
+            if len(para) > max_chars:
+                flush()
+                header = para_lines[:2]
+                current = list(header)
+                for row in para_lines[2:]:
+                    candidate = "\n".join([*current, row])
+                    if len(candidate) > max_chars and len(current) > len(header):
+                        part = "\n".join(current)
+                        chunks.append(f"{part}\n{t_annot}" if t_annot else part)
+                        current = [*header, row]
+                    else:
+                        current.append(row)
+                if len(current) > len(header):
+                    part = "\n".join(current)
+                    chunks.append(f"{part}\n{t_annot}" if t_annot else part)
+                continue
+            elif t_annot and "【表格口径】" not in para:
+                para = f"{para}\n{t_annot}"
 
         candidate = f"{buffer}\n\n{para}" if buffer else para
         if len(candidate) > max_chars and buffer:

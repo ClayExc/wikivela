@@ -94,6 +94,8 @@ export function ChatWorkspace({
   const [kbPickerOpen, setKbPickerOpen] = useState(false);
   const [showDateFilter, setShowDateFilter] = useState(false);
   const [applyDate, setApplyDate] = useState<string>("");
+  const [asOfTime, setAsOfTime] = useState<string>("");
+  const [recipientScope, setRecipientScope] = useState<string>("");
   const [clarifyDateDraft, setClarifyDateDraft] = useState<string>("");
   const [queryInput, setQueryInput] = useState("");
   const [documentIds, setDocumentIds] = useState<string[]>([]);
@@ -359,6 +361,8 @@ export function ChatWorkspace({
           kb_ids: selectedKbIds,
           document_ids: documentIds.length ? documentIds : undefined,
           apply_date: effectiveDate,
+          as_of_time: asOfTime.trim() || null,
+          recipient_scope: recipientScope || null,
           session_id: sessionId,
         },
         {
@@ -422,6 +426,8 @@ export function ChatWorkspace({
                 unavailable_versions: done.unavailable_versions,
                 retrieval_trace: done.retrieval_trace,
                 clarification_prompt: done.clarification_prompt,
+                claim_verifications: done.claim_verifications,
+                dual_track: done.dual_track,
               }
             : m,
         ),
@@ -804,6 +810,34 @@ export function ChatWorkspace({
                       </div>
                     )}
 
+                    {/* E2/E6 引用核验、双轨披露与排序来源徽标 */}
+                    {!msg.redacted &&
+                      (msg.dual_track?.triggered ||
+                        (msg.claim_verifications && msg.claim_verifications.length > 0) ||
+                        (msg.retrieval_trace?.covered_entities && msg.retrieval_trace.covered_entities.length >= 2)) && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          {msg.dual_track?.triggered && (
+                            <span className="inline-flex items-center rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-amber-800 font-medium">
+                              财报/旧判断双轨分列（{msg.dual_track.company}）
+                            </span>
+                          )}
+                          {msg.retrieval_trace?.covered_entities &&
+                            msg.retrieval_trace.covered_entities.length >= 2 && (
+                              <span className="inline-flex items-center rounded-full bg-[#eef3fb] border border-[#d6e0f5] px-2.5 py-0.5 text-vela-800">
+                                同业分组召回：{msg.retrieval_trace.covered_entities.join(" / ")}
+                              </span>
+                            )}
+                          {msg.claim_verifications && msg.claim_verifications.length > 0 && (
+                            <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">
+                              逐项核验：{msg.claim_verifications.filter((c) => c.status === "supported").length} 已核验
+                              {msg.claim_verifications.some((c) => c.status !== "supported")
+                                ? ` · ${msg.claim_verifications.filter((c) => c.status !== "supported").length} 待补依据`
+                                : ""}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
                     {/* 回答正文 */}
                     {msg.redacted ? (
                       <p className="text-sm text-slate-500 flex items-center gap-2">
@@ -1098,9 +1132,9 @@ export function ChatWorkspace({
                   )}
                 </div>
 
-                {/* 可选生效日期筛选（日常默认折叠） */}
+                {/* 可选生效日期、查询时点与接收方范围筛选（日常默认折叠） */}
                 {showDateFilter ? (
-                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2 py-0.5 text-xs">
+                  <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 px-2 py-0.5 text-xs">
                     <Calendar className="w-3.5 h-3.5 text-vela-700" />
                     <input
                       aria-label="生效日期筛选"
@@ -1109,10 +1143,29 @@ export function ChatWorkspace({
                       onChange={(e) => setApplyDate(e.target.value)}
                       className="text-xs text-slate-700 focus:outline-none"
                     />
+                    <input
+                      aria-label="查询时点筛选"
+                      type="date"
+                      title="查询时点（仅看该日期及之前发布的资料）"
+                      value={asOfTime}
+                      onChange={(e) => setAsOfTime(e.target.value)}
+                      className="text-xs text-slate-700 border-l border-slate-200 pl-1.5 focus:outline-none"
+                    />
+                    <select
+                      aria-label="接收方权限范围"
+                      value={recipientScope}
+                      onChange={(e) => setRecipientScope(e.target.value)}
+                      className="text-xs text-slate-700 border-l border-slate-200 pl-1.5 bg-transparent focus:outline-none"
+                    >
+                      <option value="">默认内部权限</option>
+                      <option value="external_unknown">未知外部受众（受限拦截）</option>
+                    </select>
                     <button
                       type="button"
                       onClick={() => {
                         setApplyDate("");
+                        setAsOfTime("");
+                        setRecipientScope("");
                         setShowDateFilter(false);
                       }}
                       className="text-[13px] text-slate-400 hover:text-slate-700 cursor-pointer"

@@ -55,10 +55,12 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "WikiVela"
-    app_version: str = "0.7.0"
+    app_version: str = "1.0.0-rc1"
     host: str = "127.0.0.1"
     port: int = 8100
     data_dir: str = "./data"
+    db_backend: Literal["sqlite", "postgres"] = "sqlite"
+    pg_dsn: str = Field(default="", repr=False)
     cors_origins: str = "http://127.0.0.1:3100,http://localhost:3100"
 
     # 认证与会话
@@ -66,6 +68,7 @@ class Settings(BaseSettings):
     session_ttl_hours: int = 24
 
     # 检索配置
+    sparse_backend: Literal["incremental", "fts5"] = "incremental"
     embedding_backend: Literal[
         "ngram_cosine", "sentence_transformers", "openai_compatible"
     ] = "ngram_cosine"
@@ -78,6 +81,38 @@ class Settings(BaseSettings):
     dense_weight: float = 1.0
     sparse_weight: float = 1.2
     max_chunks_per_doc: int = 3
+
+    # v0.8 可选 Reranker 精排（默认关闭，不新增付费模型调用）
+    rerank_enabled: bool = False
+    rerank_provider: str = "openai_compatible"
+    rerank_base_url: str = ""
+    rerank_api_key: str = Field(default="", repr=False)
+    rerank_model: str = ""
+    rerank_top_n: int = 12
+    rerank_timeout_seconds: float = 8.0
+
+    # v0.8 可选查询改写（默认关闭，仅在模型开启且显式启用时对歧义短追问生效）
+    enable_query_rewrite: bool = False
+    # v0.9 可选图谱 1–2 跳扩展检索（默认关闭，可按需开启并在失败时自动回退双路检索）
+    enable_graph_retrieval: bool = False
+
+    # v0.8 观测与对象存储（默认本地存储，指标受令牌或管理员鉴权保护）
+    metrics_token: str = Field(default="", repr=False)
+    blob_backend: Literal["local", "s3"] = "local"
+    s3_endpoint_url: str = ""
+    s3_bucket: str = ""
+    s3_region: str = "us-east-1"
+    s3_prefix: str = "wikivela"
+    s3_access_key: str = Field(default="", repr=False)
+    s3_secret_key: str = Field(default="", repr=False)
+
+    # v0.8 可选多模态 VLM / OCR 格式与主动回复开关（默认关闭外发）
+    ocr_format: Literal["auto", "wikivela", "mineru", "paddleocr", "docling"] = "auto"
+    vlm_base_url: str = ""
+    vlm_api_key: str = Field(default="", repr=False)
+    vlm_model: str = ""
+    vlm_timeout_seconds: float = 20.0
+    channel_active_reply: bool = False
 
     # 可选大模型（留空时严格运行于「检索预览」模式，绝不伪造大模型效果）
     llm_provider: Provider = "custom"

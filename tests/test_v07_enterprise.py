@@ -599,7 +599,9 @@ def test_oidc_pkce_sso_dynamic_rbac_persistent_ratelimit_and_audit_chain(tmp_pat
 
             # 6. 版本化迁移记录与防篡改审计链校验
             migs = client.get("/api/v1/enterprise/migrations", headers=adm_h).json()["migrations"]
-            assert [m["version"] for m in migs] == ["0001", "0002", "0003"]
+            versions = [m["version"] for m in migs]
+            assert versions[:3] == ["0001", "0002", "0003"]
+            assert versions == sorted(versions)
             assert apply_enterprise_migrations(app.state.container.db) == []  # 幂等
 
             ver_ok = client.get("/api/v1/enterprise/audit/verify", headers=adm_h).json()

@@ -1,38 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="410" viewBox="0 0 1200 410" role="img" aria-labelledby="title desc">
-<title id="title">WikiVela 维拉 · 团队知识库</title>
-<desc id="desc">企业知识库与智能问答平台。蓝色帆船驶过书页形的海面。</desc>
-<defs>
-  <linearGradient id="sky" x2="1" y2=".5"><stop stop-color="#fdfcfa"/><stop offset="1" stop-color="#e9effb"/></linearGradient>
-  <linearGradient id="sail" x2=".7" y2=".8"><stop stop-color="#5779ba"/><stop offset="1" stop-color="#203861"/></linearGradient>
-  <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1" fill="#475f8f" opacity=".17"/></pattern>
-  <clipPath id="frame"><rect width="1200" height="410" rx="22"/></clipPath>
-</defs>
-<g clip-path="url(#frame)">
- <rect width="1200" height="410" fill="url(#sky)"/>
- <rect x="630" width="570" height="410" fill="url(#grid)"/>
- <g fill="none" stroke="#94a8cc" opacity=".5">
-  <circle cx="940" cy="214" r="174" stroke-dasharray="3 6"/><circle cx="940" cy="214" r="150"/>
-  <path d="M940 20v354M715 214h450" stroke-dasharray="5 8"/>
- </g>
- <circle cx="1044" cy="132" r="42" fill="#efb864"/>
- <path d="M618 330Q782 239 937 315Q1072 217 1240 280V440H618Z" fill="#c8d6ef"/>
- <path d="M580 357Q779 262 937 324Q1093 241 1230 307V430H580Z" fill="#91a9d4"/>
- <path d="M482 413Q731 294 937 338Q1086 271 1270 344V420H482Z" fill="url(#sail)"/>
- <g fill="none" stroke="#e0eaff" stroke-width="1.4"><path d="M580 400Q768 317 937 351Q1082 290 1224 347"/><path d="M665 407Q800 344 937 366Q1064 316 1220 365"/><path d="M754 414Q834 374 937 381Q1040 340 1200 382"/></g>
- <path d="M946 49Q886 135 793 267L945 233Z" fill="url(#sail)"/>
- <path d="M945 49L945 233L895 245Z" fill="#13294b"/>
- <path d="M962 98L962 232L1074 263Z" fill="#fff" stroke="#a3b4d2" stroke-width="2"/>
- <path d="M962 98L962 232L993 241Z" fill="#c0d2ed"/>
- <path d="M808 283L1066 276L1028 306L851 308Z" fill="#14233f"/>
- <path d="M879 286L1010 283" stroke="#e0ad62" stroke-width="3"/>
- <g fill="#3b5189"><path d="M773 109l4 13 13 4-13 4-4 13-4-13-13-4 13-4z"/><circle cx="1102" cy="214" r="4"/><circle cx="864" cy="85" r="4"/></g>
- <g font-family="Inter,Segoe UI,Microsoft YaHei,PingFang SC,sans-serif" fill="#101f38">
-  <g transform="translate(64 72) scale(1.6)"><rect width="32" height="32" rx="8" fill="#233d70"/><path d="M9 22.5L15.5 7.5L22.5 22.5L15.5 18.8Z" fill="white"/><path d="M15.5 7.5L22.5 22.5L15.5 18.8Z" fill="#b1c8f7"/></g>
-  <text x="132" y="112" font-size="41" font-weight="700" letter-spacing="-1">WikiVela</text>
-  <text x="328" y="111" font-size="25" fill="#455c88">维拉</text>
-  <text x="62" y="209" font-size="49" font-weight="700">企业知识库</text>
-  <text x="62" y="274" font-size="49" font-weight="700">与智能问答平台</text>
-  <text x="66" y="341" font-size="22" fill="#526480">文档管理   ·   混合检索   ·   团队协作</text>
- </g>
-</g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 0 268 55" role="img" aria-label="WikiVela"><path fill="#132743" d="M0 5h9l10 33L30 5h7l10 33 7-22h9L51 50h-8L33 19 23 50h-9Z"/>
+<path fill="#b68439" d="M58 5h9l-3.1 8h-9Z"/>
+<path fill="#132743" d="M71 18h8v32h-8zM87 4h8v27l13-13h10l-14 14 15 18h-10L98 37l-3 3v10h-8zM123 18h8v32h-8zM136 5h9l13 34 10-25h9l-15 36h-8zM218 4h8v46h-8z"/>
+<path fill="#b68439" d="M171.6 5h9l-2.6 6h-9z"/>
+<g fill="#132743"><circle cx="75" cy="9" r="4.5"/><circle cx="127" cy="9" r="4.5"/>
+<path fill-rule="evenodd" d="M211 36h-24c.8 5 4.6 8 10 8 4 0 7-1 10-4l4 5c-3.6 4-8 6-14.5 6C186 51 179 44 179 34s7-17 16.5-17c10.6 0 16.7 8 15.5 19Zm-24-5h16.5c-.5-4.5-3.5-7.5-8-7.5S188 26 187 31ZM233 34c0-10 6-17 15-17 5 0 8 1.7 10.5 5v-4h7.5v32h-7.5v-4c-2.5 3.4-6 5-10.5 5-9 0-15-7-15-17Zm8 0c0 6 3.5 10 9 10 5 0 9-4 9-10s-4-10-9-10c-5.5 0-9 4-9 10Z"/></g></svg>

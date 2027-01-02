@@ -54,6 +54,23 @@ class Inspection(BaseModel):
     apply_date: str | None = None
 
 
+class RerankConfigBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=0)
+    enabled: bool = False
+    provider: str = Field(default="openai_compatible", max_length=40)
+    base_url: str = Field(default="", max_length=300)
+    model: str = Field(default="", max_length=120)
+    top_n: int = Field(default=12, ge=2, le=30)
+    enable_query_rewrite: bool = False
+
+
+class RerankTestBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    base_url: str = Field(min_length=1, max_length=300)
+    model: str = Field(min_length=1, max_length=120)
+
+
 @router.get("/models/providers")
 def providers(admin: Admin, c: Container):
     return c.model_settings.providers()
@@ -77,6 +94,23 @@ def activate(body: Activation, admin: Admin, c: Container):
 @router.post("/models/restore")
 def restore(body: Revision, admin: Admin, c: Container):
     return c.model_settings.publish(admin.user_id, body.revision)
+
+
+@router.get("/models/rerank")
+def get_rerank_settings(admin: Admin, c: Container):
+    return c.reranker.get_effective_config()
+
+
+@router.post("/models/rerank/test")
+def test_rerank_connection(body: RerankTestBody, admin: Admin, c: Container):
+    return c.reranker.test_connection(
+        admin=admin, base_url=body.base_url, model=body.model
+    )
+
+
+@router.put("/models/rerank")
+def update_rerank_settings(body: RerankConfigBody, admin: Admin, c: Container):
+    return c.reranker.update_config(admin=admin, **body.model_dump())
 
 
 @router.get("/versions/{version_id}/chunks")
@@ -111,4 +145,5 @@ def inspect(body: Inspection, user: User, c: Container):
     plan = c.qa_service._prepare_plan(user=user, session_id=None, inspect_only=True, **body.model_dump())
     return dict(status=plan.status, query=body.query, effective_query=plan.features.effective_query,
                 retrieval_trace=plan.retrieval_trace, citations=plan.citations,
+                faq_match=plan.faq_match,
                 missing_topics=plan.missing_topics, elapsed_ms=round((perf_counter()-start)*1000,2))

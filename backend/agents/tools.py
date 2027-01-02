@@ -286,6 +286,20 @@ def execute_tool(
             hits = plan.citations[:top_k]
             lines = []
             cites: list[dict[str, Any]] = []
+            if plan.faq_match and plan.faq_match.get("faq_id"):
+                fm = plan.faq_match
+                lines.append(
+                    f"[FAQ] faq_id={fm['faq_id']} | {fm.get('kb_name', '')} | "
+                    f"标准问：{fm.get('standard_question', '')} | 修订 v{fm.get('revision', 1)} | "
+                    f"标准答案：{plan.preview_answer[:320]}"
+                )
+            elif plan.faq_match and plan.faq_match.get("entries"):
+                for fm in plan.faq_match["entries"][:4]:
+                    lines.append(
+                        f"[FAQ] faq_id={fm.get('faq_id', '')} | {fm.get('kb_name', '')} | "
+                        f"标准问：{fm.get('standard_question', '')} | 修订 v{fm.get('revision', 1)} | "
+                        f"标准答案：{str(fm.get('answer') or '')[:260]}"
+                    )
             for idx, c in enumerate(hits, start=1):
                 cdict = c.model_dump() if hasattr(c, "model_dump") else dict(c)
                 cites.append(cdict)
@@ -298,7 +312,8 @@ def execute_tool(
                 ok=True,
                 tool_name=tool_name,
                 access="read",
-                summary=f"检索「{query[:30]}」命中 {len(hits)} 条段落",
+                summary=f"检索「{query[:30]}」命中 {len(hits)} 条段落"
+                + ("（含 FAQ 精确匹配）" if plan.faq_match and plan.faq_match.get("faq_id") else ""),
                 output_text=text,
                 elapsed_ms=round((perf_counter() - start) * 1000, 2),
                 citations=cites,

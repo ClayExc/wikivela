@@ -392,9 +392,25 @@ export function RetrievalInspector({
                 <span>向量后端：{trace.embedding_backend}</span>
                 <span>BM25：{trace.bm25_ms} ms</span>
                 <span>向量：{trace.dense_ms} ms</span>
+                {trace.rerank_applied && (
+                  <span className="text-[var(--wv-accent)] font-medium">
+                    精排已生效（{trace.rerank_model} · {trace.rerank_ms ?? 0} ms）
+                  </span>
+                )}
+                {trace.rewritten_query && (
+                  <span>改写词：{trace.rewritten_query}</span>
+                )}
                 {typeof trace.token_cache_hits === "number" && (
                   <span>词元缓存命中：{trace.token_cache_hits}</span>
                 )}
+              </div>
+            )}
+
+            {trace?.faq_match && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900">
+                FAQ 命中诊断：
+                {String(trace.faq_match.match_type ?? "exact")} ·{" "}
+                {String(trace.faq_match.standard_question ?? trace.faq_match.reason ?? "")}
               </div>
             )}
 
@@ -502,6 +518,11 @@ export function RetrievalInspector({
                       <th className="py-2.5 px-3 font-medium whitespace-nowrap">
                         综合分
                       </th>
+                      {trace.rerank_applied && (
+                        <th className="py-2.5 px-3 font-medium whitespace-nowrap">
+                          精排对照
+                        </th>
+                      )}
                       <th className="py-2.5 px-3 font-medium whitespace-nowrap text-right">
                         原文
                       </th>
@@ -542,6 +563,12 @@ export function RetrievalInspector({
                         <td className="py-2.5 px-3 tabular-nums whitespace-nowrap font-medium text-[var(--wv-ink)]">
                           {c.rrf_score}
                         </td>
+                        {trace.rerank_applied && (
+                          <td className="py-2.5 px-3 tabular-nums whitespace-nowrap text-[var(--wv-accent)] font-medium">
+                            {c.initial_rank ? `#${c.initial_rank} → #${idx + 1}` : `#${idx + 1}`}
+                            {typeof c.rerank_score === "number" ? ` (${c.rerank_score.toFixed(3)})` : ""}
+                          </td>
+                        )}
                         <td className="py-2.5 px-3 text-right whitespace-nowrap">
                           <button
                             type="button"

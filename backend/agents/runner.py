@@ -9,13 +9,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from time import perf_counter
 from typing import Any
 
 from backend.agents.llm_adapter import ToolCallingLLMAdapter
+from backend.agents.memory_service import AgentMemoryService
 from backend.agents.tools import (
     BUILTIN_TOOLS,
     build_openai_tool_schemas,
@@ -704,13 +707,34 @@ class AgentService:
             "total_tokens": 0,
             "tool_calls": 0,
             "model_calls": 0,
+            "max_tool_calls": max(2, max_steps * 2),
             "estimated_cost": None,
             "mode": "no_model_grounded",
+            "plan": [],
+            "applied_memories": [],
         }
         status = "completed"
         stop_reason: str | None = None
         answer = ""
         error_message: str | None = None
+
+        # C3: 实时按当前授权范围加载用户确认且启用的跨会话长期记忆
+        injectable_memories: list[dict[str, Any]] = []
+        try:
+            injectable_memories = AgentMemoryService(self.container).load_injectable_memories(
+                user, authorized_kb_ids=authorized_kbs
+            )
+            usage["applied_memories"] = [
+                {
+                    "memory_id": m["memory_id"],
+                    "memory_type": m["memory_type"],
+                    "content": m["content"],
+                    "kb_id": m["kb_id"],
+                }
+                for m in injectable_memories
+            ]
+        except Exception:
+            injectable_memories = []
 
         def add_citations(items: list[dict[str, Any]]) -> None:
             for c in items:
@@ -724,7 +748,7 @@ class AgentService:
         adapter = llm_adapter or ToolCallingLLMAdapter(self.container.llm_client.settings)
 
         try:
-            # 路径 A：启用了真实对话模型 -> 原生工具调用受限多步循环
+            # 路径 A：启用了真实对话模型 -> 原生工具调用受限多步循环（只读并发 + 失败重试 + 预算上限）
             if adapter.configured:
                 usage["mode"] = "llm_tool_calling"
                 tool_schemas = build_openai_tool_schemas(allowed_tools, mcp_tools)
@@ -737,6 +761,11 @@ class AgentService:
                 ]
                 if prefs:
                     system_parts.append("用户明确保存的个人偏好（仅供参考风格）：\n" + "\n".join(prefs))
+                if injectable_memories:
+                    mem_lines = [
+                        f"- [{m['memory_type']}] {m['content']}" for m in injectable_memories
+                    ]
+                    system_parts.append("用户已确认保存的跨会话长期记忆（仅在当前授权范围内有效）：\n" + "\n".join(mem_lines))
                 if prior_summary:
                     system_parts.append("同会话已核验摘要：\n" + prior_summary)
                 messages: list[dict[str, Any]] = [
@@ -797,7 +826,52 @@ class AgentService:
                     )
 
                     paused_for_approval = False
+                    # 若本轮全是独立只读工具调用且数量 >= 2，自动并行执行以降低多源查证耗时
+                    valid_tcs = [tc for tc in turn.tool_calls if not tc.parse_error]
+                    all_readonly = (
+                        len(valid_tcs) >= 2
+                        and all(
+                            tc.name in mcp_tools
+                            or (tc.name in BUILTIN_TOOLS and BUILTIN_TOOLS[tc.name]["access"] == "read")
+                            for tc in valid_tcs
+                        )
+                    )
+                    pre_exec: dict[str, Any] = {}
+                    if all_readonly:
+                        usage["plan"].append(
+                            {
+                                "phase": f"step_{step_idx}",
+                                "mode": "parallel_read",
+                                "tools": [tc.name for tc in valid_tcs],
+                            }
+                        )
+                        with ThreadPoolExecutor(max_workers=min(4, len(valid_tcs))) as pool:
+                            futs = {
+                                tc.call_id: pool.submit(
+                                    self._execute_tool_with_retry,
+                                    user=user,
+                                    agent=agent,
+                                    authorized_kb_ids=authorized_kbs,
+                                    allowed_tools=allowed_tools,
+                                    mcp_tools=mcp_tools,
+                                    tool_name=tc.name,
+                                    arguments=tc.arguments,
+                                    timeout_seconds=max(3.0, timeout_budget - (perf_counter() - t0)),
+                                )
+                                for tc in valid_tcs
+                            }
+                            for cid_k, fut in futs.items():
+                                pre_exec[cid_k] = fut.result()
+
                     for tc in turn.tool_calls:
+                        if usage["tool_calls"] >= usage["max_tool_calls"]:
+                            status = "stopped_limit"
+                            stop_reason = f"已达到工具调用预算上限（{usage['max_tool_calls']} 次）"
+                            answer = self._compose_grounded_fallback_answer(
+                                clean_query, collected_citations, steps, stop_reason
+                            )
+                            paused_for_approval = True
+                            break
                         usage["tool_calls"] += 1
                         if tc.parse_error:
                             outcome_text = tc.parse_error
@@ -822,17 +896,19 @@ class AgentService:
                             )
                             continue
 
-                        res = execute_tool(
-                            container=self.container,
-                            user=user,
-                            agent=agent,
-                            authorized_kb_ids=authorized_kbs,
-                            allowed_tools=allowed_tools,
-                            mcp_tools=mcp_tools,
-                            tool_name=tc.name,
-                            arguments=tc.arguments,
-                            timeout_seconds=max(3.0, timeout_budget - (perf_counter() - t0)),
-                        )
+                        if tc.call_id in pre_exec:
+                            res, retries_used = pre_exec[tc.call_id]
+                        else:
+                            res, retries_used = self._execute_tool_with_retry(
+                                user=user,
+                                agent=agent,
+                                authorized_kb_ids=authorized_kbs,
+                                allowed_tools=allowed_tools,
+                                mcp_tools=mcp_tools,
+                                tool_name=tc.name,
+                                arguments=tc.arguments,
+                                timeout_seconds=max(3.0, timeout_budget - (perf_counter() - t0)),
+                            )
                         add_citations(res.citations)
                         step_rec = {
                             "step": len(steps) + 1,
@@ -844,6 +920,8 @@ class AgentService:
                                 if res.needs_approval
                                 else ("ok" if res.ok else "error")
                             ),
+                            "retries": retries_used,
+                            "parallel": tc.call_id in pre_exec,
                             "summary": res.summary,
                             "output_preview": res.output_text[:400],
                             "output_full": res.output_text,
@@ -859,6 +937,7 @@ class AgentService:
                             self._create_approval(
                                 run_id=run_id,
                                 user=user,
+                                agent=agent,
                                 tool_name=res.tool_name,
                                 target_kb_id=res.approval_target_kb_id,
                                 target_summary=res.approval_target_summary,
@@ -919,13 +998,13 @@ class AgentService:
         elapsed_ms = round((perf_counter() - t0) * 1000, 2)
         updated_at = utc_now_iso()
         with self.container.db.connect() as conn:
-            conn.execute(
+            result = conn.execute(
                 """
                 UPDATE agent_runs SET
                     status=?, stop_reason=?, answer=?,
                     citations_json=?, steps_json=?, usage_json=?,
                     error_message=?, elapsed_ms=?, updated_at=?
-                WHERE run_id=?
+                WHERE run_id=? AND status='running'
                 """,
                 (
                     status,
@@ -940,6 +1019,12 @@ class AgentService:
                     run_id,
                 ),
             )
+
+        if not result.rowcount:
+            # 取消或回收已先提交，迟到的模型结果不能覆盖终态或写入会话摘要。
+            final_run = self.get_run(user, run_id)
+            emit("done", final_run)
+            return final_run
 
         if status == "completed" and session_id:
             self._save_session_summary(
@@ -996,12 +1081,12 @@ class AgentService:
             if emit:
                 emit("step", rec)
 
-        # Step 1: 检索
+        # Step 1: 检索（带只读失败 1 次自动重试）
         if "kb_search" in allowed_tools and len(steps) < max_steps:
             if self._is_cancelled(run_id):
                 return "cancelled", "用户主动取消", ""
-            res = execute_tool(
-                container=self.container,
+            usage["plan"].append({"phase": "step_1", "mode": "sequential_read", "tools": ["kb_search"]})
+            res, retries_used = self._execute_tool_with_retry(
                 user=user,
                 agent=agent,
                 authorized_kb_ids=authorized_kbs,
@@ -1020,6 +1105,7 @@ class AgentService:
                     "tool": "kb_search",
                     "access": "read",
                     "status": "ok" if res.ok else "error",
+                    "retries": retries_used,
                     "summary": res.summary,
                     "output_preview": res.output_text[:400],
                     "output_full": res.output_text,
@@ -1194,6 +1280,7 @@ class AgentService:
                 self._create_approval(
                     run_id=run_id,
                     user=user,
+                    agent=agent,
                     tool_name=res.tool_name,
                     target_kb_id=res.approval_target_kb_id,
                     target_summary=res.approval_target_summary,
@@ -1254,11 +1341,102 @@ class AgentService:
             body += "\n\n### 外接只读工具结果\n\n" + "\n".join(mcp_notes)
         return body
 
+    def _execute_tool_with_retry(
+        self,
+        *,
+        user: UserRecord,
+        agent: dict[str, Any],
+        authorized_kb_ids: list[str],
+        allowed_tools: list[str],
+        mcp_tools: dict[str, dict[str, Any]],
+        tool_name: str,
+        arguments: dict[str, Any],
+        timeout_seconds: float,
+    ) -> tuple[Any, int]:
+        """对只读工具的瞬时故障自动重试一次（写工具与权限/参数错误绝不自动重试）。"""
+        res = execute_tool(
+            container=self.container,
+            user=user,
+            agent=agent,
+            authorized_kb_ids=authorized_kb_ids,
+            allowed_tools=allowed_tools,
+            mcp_tools=mcp_tools,
+            tool_name=tool_name,
+            arguments=arguments,
+            timeout_seconds=timeout_seconds,
+        )
+        retries = 0
+        is_read = res.access == "read"
+        err_msg = (res.error or "").lower()
+        non_retryable = any(k in err_msg for k in ("无权", "不在", "缺少", "参数", "forbidden"))
+        if not res.ok and is_read and not non_retryable:
+            retries = 1
+            res = execute_tool(
+                container=self.container,
+                user=user,
+                agent=agent,
+                authorized_kb_ids=authorized_kb_ids,
+                allowed_tools=allowed_tools,
+                mcp_tools=mcp_tools,
+                tool_name=tool_name,
+                arguments=arguments,
+                timeout_seconds=max(2.0, timeout_seconds * 0.5),
+            )
+        return res, retries
+
+    def _compute_approval_snapshot(
+        self,
+        *,
+        agent_id: str,
+        tool_name: str,
+        target_kb_id: str | None,
+        payload: dict[str, Any],
+    ) -> tuple[str, dict[str, Any]]:
+        """生成审批防漂移快照（记录目标来源分块所在文档的当前活跃版本与助手修订号）。"""
+        ver_snap: dict[str, Any] = {"agent_revision": None, "doc_active_versions": {}}
+        with self.container.db.connect() as conn:
+            ag = conn.execute(
+                "SELECT revision, status FROM agents WHERE agent_id = ?", (agent_id,)
+            ).fetchone()
+            ver_snap["agent_revision"] = int(ag["revision"]) if ag else None
+            ver_snap["agent_status"] = ag["status"] if ag else "deleted"
+            for cid in payload.get("chunk_ids") or []:
+                ch = conn.execute(
+                    "SELECT doc_id, version_id FROM chunks WHERE chunk_id = ?", (cid,)
+                ).fetchone()
+                if not ch:
+                    ver_snap["doc_active_versions"][cid] = "missing"
+                    continue
+                act = conn.execute(
+                    """
+                    SELECT version_id FROM document_versions
+                    WHERE doc_id = ? AND index_status = 'ready' AND is_active = 1
+                    ORDER BY created_at DESC LIMIT 1
+                    """,
+                    (ch["doc_id"],),
+                ).fetchone()
+                ver_snap["doc_active_versions"][ch["doc_id"]] = (
+                    act["version_id"] if act else "inactive"
+                )
+        raw = json.dumps(
+            {
+                "tool": tool_name,
+                "kb": target_kb_id,
+                "payload": payload,
+                "snap": ver_snap,
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+        fp = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+        return fp, ver_snap
+
     def _create_approval(
         self,
         *,
         run_id: str,
         user: UserRecord,
+        agent: dict[str, Any] | None = None,
         tool_name: str,
         target_kb_id: str | None,
         target_summary: str,
@@ -1266,6 +1444,17 @@ class AgentService:
     ) -> str:
         approval_id = f"apr_{uuid.uuid4().hex[:10]}"
         now = utc_now_iso()
+        agent_id = agent["agent_id"] if agent else ""
+        fp, ver_snap = self._compute_approval_snapshot(
+            agent_id=agent_id,
+            tool_name=tool_name,
+            target_kb_id=target_kb_id,
+            payload=payload,
+        )
+        impact_summary = (
+            f"将在知识库 {target_kb_id or '-'} 中执行写操作 `{tool_name}`：{target_summary}"
+            f"（关联 {len(payload.get('chunk_ids') or [])} 条证据段落）"
+        )
         with self.container.db.connect() as conn:
             conn.execute(
                 """
@@ -1286,6 +1475,25 @@ class AgentService:
                     now,
                 ),
             )
+            try:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO agent_approval_guards (
+                        approval_id, fingerprint, impact_summary,
+                        target_version_snapshot_json, receipt_key, receipt_status, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, 'pending', ?)
+                    """,
+                    (
+                        approval_id,
+                        fp,
+                        impact_summary,
+                        json.dumps(ver_snap, ensure_ascii=False),
+                        f"rcpt:{run_id}:{approval_id}",
+                        now,
+                    ),
+                )
+            except Exception:
+                pass
         return approval_id
 
     def decide_approval(
@@ -1296,7 +1504,7 @@ class AgentService:
         approval_id: str,
         decision: str,
     ) -> dict[str, Any]:
-        """审批确认或拒绝写工具。拒绝不写；重复确认幂等只写一次；确认时二次核验权限。"""
+        """审批确认或拒绝写工具。拒绝不写；目标/参数/权限变化时旧审批失效；重复确认幂等只写一次。"""
 
         if decision not in {"approve", "reject"}:
             raise ValidationError("decision 仅支持 approve 或 reject")
@@ -1306,13 +1514,27 @@ class AgentService:
                 "SELECT * FROM agent_approvals WHERE approval_id=? AND run_id=?",
                 (approval_id, run_id),
             ).fetchone()
+            run_meta = conn.execute(
+                "SELECT agent_id FROM agent_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            guard = None
+            try:
+                guard = conn.execute(
+                    "SELECT * FROM agent_approval_guards WHERE approval_id=?",
+                    (approval_id,),
+                ).fetchone()
+            except Exception:
+                guard = None
         if not row:
             raise NotFoundError("审批记录不存在")
         if row["user_id"] != user.user_id and user.system_role != "admin":
             raise ForbiddenError("无权审批他人的写入操作")
 
-        # 幂等保护：已执行或已决定的审批不重复写入
-        if row["status"] in {"executed", "approved"} and decision == "approve":
+        # 回执幂等核验：已执行或已提交回执绝不重复写入
+        if (
+            row["status"] in {"executed", "approved"}
+            or (guard and guard["receipt_status"] == "committed")
+        ) and decision == "approve":
             return self.get_run(user, run_id)
         if row["status"] == "rejected" and decision == "reject":
             return self.get_run(user, run_id)
@@ -1326,11 +1548,43 @@ class AgentService:
                     "UPDATE agent_approvals SET status='rejected', decided_at=? WHERE approval_id=?",
                     (now, approval_id),
                 )
+                try:
+                    conn.execute(
+                        "UPDATE agent_approval_guards SET receipt_status='rejected', updated_at=? WHERE approval_id=?",
+                        (now, approval_id),
+                    )
+                except Exception:
+                    pass
                 conn.execute(
                     "UPDATE agent_runs SET status='completed', stop_reason='用户拒绝写入操作', updated_at=? WHERE run_id=?",
                     (now, run_id),
                 )
             return self.get_run(user, run_id)
+
+        # C2 审批前防漂移重验：核对目标版本、助手修订号与参数指纹是否改变
+        payload = json.loads(row["payload_json"] or "{}")
+        if guard is not None and run_meta is not None:
+            cur_fp, _ = self._compute_approval_snapshot(
+                agent_id=run_meta["agent_id"],
+                tool_name=row["tool_name"],
+                target_kb_id=row["target_kb_id"],
+                payload=payload,
+            )
+            if cur_fp != guard["fingerprint"]:
+                with self.container.db.connect() as conn:
+                    conn.execute(
+                        "UPDATE agent_approvals SET status='rejected', result_json=?, decided_at=? WHERE approval_id=?",
+                        (json.dumps({"expired": True, "reason": "目标版本或配置已变更"}, ensure_ascii=False), now, approval_id),
+                    )
+                    conn.execute(
+                        "UPDATE agent_approval_guards SET receipt_status='expired', updated_at=? WHERE approval_id=?",
+                        (now, approval_id),
+                    )
+                    conn.execute(
+                        "UPDATE agent_runs SET status='failed', stop_reason='审批已失效：目标资料版本或助手配置已变更', updated_at=? WHERE run_id=?",
+                        (now, run_id),
+                    )
+                raise ConflictError("目标资料版本、参数或助手配置已发生变化，旧审批已自动失效，请重新发起确认")
 
         # 原子占位防并发重复确认
         with self.container.db.connect() as conn:
@@ -1340,10 +1594,8 @@ class AgentService:
                 (now, approval_id),
             )
             if cur.rowcount == 0:
-                # 另一请求已并发处理，直接返回当前运行
                 return self.get_run(user, run_id)
 
-        payload = json.loads(row["payload_json"] or "{}")
         try:
             result = commit_approved_write(
                 container=self.container,
@@ -1365,6 +1617,13 @@ class AgentService:
                 "UPDATE agent_approvals SET status='executed', result_json=?, decided_at=? WHERE approval_id=?",
                 (json.dumps(result, ensure_ascii=False), done_at, approval_id),
             )
+            try:
+                conn.execute(
+                    "UPDATE agent_approval_guards SET receipt_status='committed', updated_at=? WHERE approval_id=?",
+                    (done_at, approval_id),
+                )
+            except Exception:
+                pass
             run_row = conn.execute(
                 "SELECT answer FROM agent_runs WHERE run_id=?", (run_id,)
             ).fetchone()
@@ -1378,6 +1637,41 @@ class AgentService:
                 (appended, done_at, run_id),
             )
         return self.get_run(user, run_id)
+
+    def replay_run(self, user: UserRecord, run_id: str) -> dict[str, Any]:
+        """只读回放历史运行轨迹（严禁重新调用任何工具或模型）。"""
+        run = self.get_run(user, run_id)
+        return {
+            "read_only_replay": True,
+            "run_id": run["run_id"],
+            "status": run["status"],
+            "stop_reason": run.get("stop_reason"),
+            "plan": (run.get("usage") or {}).get("plan", []),
+            "applied_memories": (run.get("usage") or {}).get("applied_memories", []),
+            "steps": run.get("steps", []),
+            "citations": run.get("citations", []),
+            "approvals": run.get("approvals", []),
+            "answer": run.get("answer", ""),
+            "elapsed_ms": run.get("elapsed_ms", 0),
+        }
+
+    def recover_interrupted_runs(self, user: UserRecord) -> dict[str, Any]:
+        """仅回收超过最长执行预算（60 秒）且再宽限 60 秒的任务。"""
+        now = utc_now_iso()
+        with self.container.db.connect() as conn:
+            rows = conn.execute(
+                """
+                UPDATE agent_runs
+                SET status='failed', stop_reason='任务长时间未更新，已回收',
+                    error_message='请核对执行记录后手动重新发起', updated_at=?
+                WHERE status='running' AND (? OR user_id=?)
+                  AND julianday(updated_at) < julianday(?, '-120 seconds')
+                RETURNING run_id
+                """,
+                (now, user.system_role == "admin", user.user_id, now),
+            ).fetchall()
+            recovered_ids = [row["run_id"] for row in rows]
+        return {"recovered_count": len(recovered_ids), "recovered_run_ids": recovered_ids}
 
     def retry_run(self, user: UserRecord, run_id: str) -> dict[str, Any]:
         prev = self.get_run(user, run_id)

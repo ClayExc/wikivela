@@ -1,0 +1,76 @@
+{
+  "generated_at_utc": "2026-12-31T17:46:33.523817+00:00",
+  "dataset_version": "v0.8.1-frozen-r1",
+  "comparison": [
+    {
+      "mode": "raw_rrf_no_graph",
+      "enable_graph": false,
+      "graph_triggered_count": 0,
+      "overall": {
+        "n": 60,
+        "n_gt": 39,
+        "hit_at_1": 0.8462,
+        "recall_at_5": 0.9487,
+        "mrr_at_5": 0.8932,
+        "leaks": 0,
+        "p95_ms": 32.5,
+        "mean_graph_ms": 0.0
+      },
+      "cross_doc_multi_hop": {
+        "n": 10,
+        "n_gt": 10,
+        "hit_at_1": 0.9,
+        "recall_at_5": 1.0,
+        "mrr_at_5": 0.95,
+        "leaks": 0,
+        "p95_ms": 30.28,
+        "mean_graph_ms": 0.0
+      },
+      "single_doc_fact": {
+        "n": 10,
+        "n_gt": 10,
+        "hit_at_1": 1.0,
+        "recall_at_5": 1.0,
+        "mrr_at_5": 1.0,
+        "leaks": 0,
+        "p95_ms": 403.04,
+        "mean_graph_ms": 0.0
+      }
+    },
+    {
+      "mode": "raw_rrf_plus_graph",
+      "enable_graph": true,
+      "graph_triggered_count": 19,
+      "overall": {
+        "n": 60,
+        "n_gt": 39,
+        "hit_at_1": 0.8718,
+        "recall_at_5": 0.9487,
+        "mrr_at_5": 0.906,
+        "leaks": 0,
+        "p95_ms": 34.17,
+        "mean_graph_ms": 2.51
+      },
+      "cross_doc_multi_hop": {
+        "n": 10,
+        "n_gt": 10,
+        "hit_at_1": 1.0,
+        "recall_at_5": 1.0,
+        "mrr_at_5": 1.0,
+        "leaks": 0,
+        "p95_ms": 37.25,
+        "mean_graph_ms": 2.98
+      },
+      "single_doc_fact": {
+        "n": 10,
+        "n_gt": 10,
+        "hit_at_1": 1.0,
+        "recall_at_5": 1.0,
+        "mrr_at_5": 1.0,
+        "leaks": 0,
+        "p95_ms": 30.54,
+        "mean_graph_ms": 2.92
+      }
+    }
+  ]
+}
