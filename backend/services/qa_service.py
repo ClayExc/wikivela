@@ -65,6 +65,7 @@ class PreparedQAPlan:
     llm_verification_status: str
     preview_answer: str
     document_ids: list[str] = field(default_factory=list)
+    folder_id: str | None = None
     citations: list[dict[str, Any]] = field(default_factory=list)
     rule_evaluations: list[dict[str, Any]] = field(default_factory=list)
     checklist: list[dict[str, Any]] = field(default_factory=list)
@@ -434,6 +435,7 @@ class QAService:
                     "citations": clean_citations,
                     "faq_match": faq_meta if isinstance(faq_meta, dict) else None,
                     "_docs": selected_docs,
+                    "_folder": meta.get("folder_id"),
                     "_scope": sorted(scope & authorized_kbs) if scope <= authorized_kbs else None,  # 仅供内部追问使用，响应模型不输出
                     "checklist": meta.get("checklist", []),
                     "rule_evaluations": meta.get("rule_evaluations", []),
@@ -457,7 +459,8 @@ class QAService:
         }
 
     def _authorized_history_user_turns(
-        self, *, user: UserRecord, session_id: str | None, kb_ids: list[str], document_ids: list[str]
+        self, *, user: UserRecord, session_id: str | None, kb_ids: list[str], document_ids: list[str],
+        folder_id: str | None = None,
     ) -> list[dict]:
         """仅返回对应助手消息未被撤权隐藏的历史用户轮次，杜绝追问泄漏。"""
 
@@ -473,7 +476,7 @@ class QAService:
             if question["role"] != "user" or reply["role"] != "assistant":
                 continue
             if (reply["redacted"] or set(reply.get("_scope") or []) != scope
-                    or set(reply.get("_docs", [])) != docs):
+                    or reply.get("_folder") != folder_id or set(reply.get("_docs", [])) != docs):
                 turns.clear()
             else:
                 sources = {c["doc_id"] for c in reply["citations"]}
@@ -740,12 +743,9 @@ class QAService:
             ready = {v["doc_id"] for v in all_versions if v["index_status"] == "ready"}
             if not selected_docs or ready != set(selected_docs):
                 raise NotFoundError("部分文档已不可用，请重新选择文档")
-        if folder_id and document_ids is None:
-            # 目录约束必须同时用于历史和两条 FAQ 路径。空目录不能退回全库。
-            selected_docs = sorted({v["doc_id"] for v in all_versions if v["index_status"] == "ready"})
-            document_ids = selected_docs
         authorized_history = self._authorized_history_user_turns(
-            user=user, session_id=session_id, kb_ids=selected_kb_ids, document_ids=selected_docs
+            user=user, session_id=session_id, kb_ids=selected_kb_ids, document_ids=selected_docs,
+            folder_id=folder_id,
         )
         resolved_session_id = "" if inspect_only else self.session_repo.ensure_session(
             session_id=session_id,
@@ -841,6 +841,9 @@ class QAService:
 
         # v0.8 A2: FAQ 严格授权与唯一精确直出检查（反例、多意图、限定文件或跨库冲突均禁止误直出）
         faq_outcome = None
+        # 整题和子问题共用同一范围，空文件夹不能退回全库 FAQ。
+        if folder_id and document_ids is None:
+            document_ids = sorted({v["doc_id"] for v in all_versions if v["index_status"] == "ready"})
         fsvc = self._faq_service() if enable_faq and document_ids != [] else None
         if fsvc is not None and focus != "":
             try:
@@ -1514,6 +1517,7 @@ class QAService:
         metadata = {
             "selected_kb_ids": plan.selected_kb_ids,
             "document_ids": plan.document_ids,
+            "folder_id": plan.folder_id,
             "checklist": plan.checklist,
             "rule_evaluations": plan.rule_evaluations,
             "applicable_versions": plan.applicable_versions,
@@ -1905,6 +1909,7 @@ class QAService:
         )
 
         plan.document_ids = sorted(set(document_ids or []))
+        plan.folder_id = folder_id
         yield {
             "event": "meta",
             "data": {

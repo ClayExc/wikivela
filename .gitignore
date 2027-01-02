@@ -26,6 +26,7 @@ logs/
 # Local-only internal planning, handoff & raw iteration snapshots
 docs/V08_*.md
 docs/V1_FINAL_HANDOFF.md
+docs/handoffs/
 docs/v08/
 docs/v081/
 docs/v09/

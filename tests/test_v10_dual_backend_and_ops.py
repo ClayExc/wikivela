@@ -48,6 +48,26 @@ def _boot(client: TestClient) -> dict[str, str]:
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
+def test_postgres_selection_never_silently_creates_sqlite(tmp_path: Path):
+    cfg = _cfg(tmp_path).model_copy(update={"db_backend": "postgres"})
+    with pytest.raises(RuntimeError, match="PostgreSQL"):
+        create_app(cfg)
+    assert not cfg.db_path.exists()
+
+
+def test_incomplete_s3_config_does_not_switch_storage(tmp_path: Path):
+    from backend.storage.blob_store import build_blob_storage
+
+    cfg = _cfg(tmp_path).model_copy(update={
+        "blob_backend": "s3", "s3_endpoint_url": "http://localhost:9000",
+        "s3_bucket": "", "s3_access_key": "example", "s3_secret_key": "",
+    })
+    with pytest.raises(ValueError, match="桶名"):
+        build_blob_storage(cfg)
+    with pytest.raises(ValueError, match="成对"):
+        build_blob_storage(cfg.model_copy(update={"s3_bucket": "test"}))
+
+
 def test_d1_dual_backend_pg_adapter_contract_and_deploy_assets():
     # 1) SQL 方言占位符转换（保留字面量问号，转义字面量 %）
     sql = "SELECT * FROM chunks WHERE kb_id = ? AND content LIKE '%100%' AND note = 'why?' AND version_id = ?"

@@ -131,9 +131,28 @@ def test_c1_c2_parallel_readonly_retry_replay_recovery_and_approval_antidrift(tm
         assert rep["read_only_replay"] is True and len(rep["steps"]) == 2
         assert wiki_calls["n"] == calls_before_replay
 
+        # 模型仍在运行时触发回收，然后用户主动取消。模型的迟到结果不能改写终态。
+        class CancelDuringCall:
+            configured = True
+
+            def complete_with_tools(self, **kwargs):
+                with c.db.connect() as conn:
+                    live = conn.execute("SELECT run_id FROM agent_runs WHERE status='running'").fetchone()
+                assert client.post("/api/v1/agent-runs/recover-interrupted", headers=h).json()["recovered_count"] == 0
+                AgentService(c).cancel_run(admin_rec, live["run_id"])
+                return AgentModelTurn(content="迟到结果", tool_calls=[], prompt_tokens=1, completion_tokens=1, total_tokens=2)
+
+        cancelled = AgentService(c).start_run(
+            user=admin_rec, agent_id=agent["agent_id"], query="检查取消", llm_adapter=CancelDuringCall()
+        )
+        assert cancelled["status"] == "cancelled" and "迟到结果" not in cancelled["answer"]
+
         # 重启中断恢复：模拟遗留 running 运行，回收后标记 failed 且不自动执行写入
         with c.db.connect() as conn:
             conn.execute("UPDATE agent_runs SET status='running' WHERE run_id=?", (run["run_id"],))
+        assert client.post("/api/v1/agent-runs/recover-interrupted", headers=h).json()["recovered_count"] == 0
+        with c.db.connect() as conn:
+            conn.execute("UPDATE agent_runs SET updated_at=datetime('now','-5 minutes') WHERE run_id=?", (run["run_id"],))
         recov = client.post("/api/v1/agent-runs/recover-interrupted", headers=h).json()
         assert recov["recovered_count"] == 1
         assert client.get(f"/api/v1/agent-runs/{run['run_id']}", headers=h).json()["status"] == "failed"

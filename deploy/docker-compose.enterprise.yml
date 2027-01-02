@@ -36,6 +36,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.backend
+      args:
+        INSTALL_S3: "true"
     env_file:
       - path: .env.deploy
         required: false
@@ -70,10 +72,13 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.backend
+      args:
+        INSTALL_S3: "true"
     env_file:
       - path: .env.deploy
         required: false
     environment:
+      WIKIVELA_DB_BACKEND: ${WIKIVELA_DB_BACKEND:-sqlite}
       WIKIVELA_DATA_DIR: /data
       WIKIVELA_BLOB_BACKEND: s3
       WIKIVELA_S3_ENDPOINT_URL: http://minio:9000

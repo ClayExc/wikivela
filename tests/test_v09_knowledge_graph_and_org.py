@@ -66,8 +66,30 @@ def test_b1_folders_scoped_retrieval_and_chunk_edit_rollback_restart(tmp_path: P
 
         chat_in = client.post("/api/v1/chat", headers=h, json={"query": "FOLDER-GW-01 限流", "kb_ids": [kb], "folder_id": f_root["folder_id"]}).json()
         assert "1500" in chat_in["answer"]
+        c = app.state.container
+        history_scope = dict(user=c.auth_repo.get_by_username("adm_v9"), session_id=chat_in["session_id"],
+                             kb_ids=[kb], document_ids=[])
+        assert c.qa_service._authorized_history_user_turns(**history_scope, folder_id=f_root["folder_id"])
+        assert not c.qa_service._authorized_history_user_turns(**history_scope, folder_id=f_sub["folder_id"])
+        assert not c.qa_service._authorized_history_user_turns(**history_scope)
         chat_out = client.post("/api/v1/chat", headers=h, json={"query": "FOLDER-HR-02 打卡", "kb_ids": [kb], "folder_id": f_root["folder_id"]}).json()
         assert "09:00" not in chat_out["answer"]
+
+        empty = client.post(f"/api/v1/spaces/{kb}/folders", headers=h, json={"name": "空目录"}).json()
+        for i, source in enumerate([None, d1["doc_id"], d2["doc_id"]]):
+            question = f"如何申请第{i}类发布权限？"
+            faq = client.post(f"/api/v1/spaces/{kb}/faqs", headers=h, json={
+                "standard_question": question, "answer": f"流程编号 FAQ-{i}",
+                "source_doc_id": source, "review_status": "approved", "enabled": True,
+            })
+            assert faq.status_code == 201, faq.text
+            for folder, expected in [(None, True), (empty["folder_id"], False), (f_root["folder_id"], i == 1)]:
+                response = client.post("/api/v1/chat", headers=h, json={
+                    "query": question, "kb_ids": [kb], "folder_id": folder,
+                })
+                assert response.status_code == 200, response.text
+                assert (response.json()["response_mode"] == "faq_direct") == expected
+                assert (f"FAQ-{i}" in response.json()["answer"]) == expected
 
         # 删除文件夹后文档必须保留
         del_f = client.delete(f"/api/v1/folders/{f_root['folder_id']}", headers=h)

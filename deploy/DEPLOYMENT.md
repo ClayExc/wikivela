@@ -18,7 +18,7 @@ npm ci
 npm run build
 ```
 
-## 2. 容器化启动（轻量单机 vs 企业双后端）
+## 2. 容器化启动
 
 ### 2.1 轻量单机栈（SQLite WAL + 本地文件存储）
 
@@ -30,14 +30,16 @@ docker compose -f deploy/docker-compose.yml up -d --build
 docker compose -f deploy/docker-compose.yml --profile worker up -d
 ```
 
-### 2.2 企业扩展栈（PostgreSQL 16 + pgvector + MinIO + Worker）
+### 2.2 扩展环境（实验配置）
+
+当前业务数据库仅支持 SQLite。设置 `WIKIVELA_DB_BACKEND=postgres` 时，应用和 Worker 都会停止启动，以免写入错误的数据库。即使 PostgreSQL 容器就绪，完整双后端验收仍需接入业务仓储并复测。
 
 ```bash
 cp deploy/.env.deploy.example deploy/.env.deploy
-docker compose -f deploy/docker-compose.enterprise.yml up -d --build
+docker compose -f deploy/docker-compose.enterprise.yml config --quiet
 ```
 
-> 说明：企业扩展栈在 `deploy/docker-compose.enterprise.yml` 中编排了 `pgvector/pgvector:pg16`、`minio/minio`、`backend`、`worker` 与 `frontend`，并配合 `backend/storage/pg_adapter.py` 与 AWS SigV4 对象存储适配器。上线前请在已启动 Docker 守护进程的目标环境执行完整容器联调。
+此命令只校验配置。扩展镜像启用 boto3，使用已有 MinIO 桶和具备读写权限的凭据。首次联调需先创建对应桶，再检查上传、原文下载、删除和重启后的读取。下方本地恢复脚本不包含 S3 对象，需单独备份并验证恢复。真实容器联调尚未完成。
 
 健康探针与监控指标：
 - 存活探针：`GET http://127.0.0.1:8100/health/live`

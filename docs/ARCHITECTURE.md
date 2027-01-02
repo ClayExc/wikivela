@@ -7,7 +7,7 @@ WikiVela 是面向团队私有化部署的企业级智能知识库与业务助�
 1. **服务端硬权限与时点边界**：知识库空间（Space）、成员权限（RBAC）、接收方权限交集（`操作者 ∩ 接收方`）与查询时点（`as_of_time`）均作为检索、历史会话、缓存、Wiki、图谱、工具与企业渠道的唯一服务端前置约束，而非前端筛选条件。
 2. **文档生命周期与双索引原子切换**：区分业务生效时间（`effective_from` / `effective_to`）、文档发布时间（`published_at`）与索引状态机（`queued -> parsing -> indexing -> ready | failed`）。文档修订时按段落 Diff 局部更新全文索引与向量索引，校验双索引版本指纹对齐后单事务原子切换并清除旧缓存，杜绝同一答复混用新旧数据。
 3. **单一证据体支撑多类业务形态**：同一批已就绪且获授权的分块与结构化表格同时支撑可信问答、逐项引用核验、FAQ 标准问答、自维护团队 Wiki、研报变更追踪与 ReAct 业务助手。
-4. **轻量零依赖与企业扩展双路径**：默认使用 SQLite WAL + 本地相对指针对象存储（`blob://`）实现单机开箱即用；提供可选 PostgreSQL 16 + `pgvector` + `tsvector` 适配层与 AWS SigV4 S3/MinIO 对象存储支持扩展部署。
+4. **存储边界**。业务库使用 SQLite WAL，文件默认使用本地相对路径（`blob://`）。S3 兼容存储通过签名模拟服务测试。PostgreSQL 适配器处于独立实验阶段，尚未接入业务仓储。
 
 ## 二、分层架构与数据流
 
@@ -24,7 +24,7 @@ flowchart TD
     API --> AGT["ReAct 助手 · 跨会话记忆 · 防漂移审批 · 双向 MCP"]
 
     ING --> SWAP["双索引版本校验与原子切换屏障 + 旧缓存失效"]
-    SWAP --> DB[("SQLite WAL（默认）或 PostgreSQL 16 + pgvector")]
+    SWAP --> DB[("SQLite WAL")]
     ING --> FILES["Local blob:// 或 S3 / MinIO (SigV4)"]
     RAG & KNOW & CHG & AGT --> DB
     ING & RAG & CHG & AGT --> MODEL["按需调用大模型 / Reranker / OCR 服务\n（未配置时运行于本地检索预览模式）"]

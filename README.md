@@ -6,7 +6,7 @@
   <img src="https://img.shields.io/badge/Version-v1.0.0--rc1-233d70" alt="Version v1.0.0-rc1">
   <img src="https://img.shields.io/badge/Python-3.11+-3776ab" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/Frontend-React%2019%20%2B%20TypeScript-1f6feb" alt="React 19 + TypeScript">
-  <img src="https://img.shields.io/badge/Storage-SQLite%20WAL%20%7C%20PG%2Bpgvector-354865" alt="SQLite WAL | PG+pgvector">
+  <img src="https://img.shields.io/badge/Storage-SQLite%20WAL-354865" alt="SQLite WAL">
 </p>
 
 <p align="center">
@@ -54,10 +54,10 @@
 - **防漂移审批流**：写操作审批生成目标文档版本、参数与助手配置快照指纹，执行前二次校验防配置或版本漂移，并记录幂等回执。
 - **双向 MCP（Client + Standard Server）**：既可安全调用外部 HTTP MCP 工具（内置 SSRF 与内网拦截），也可作为标准 JSON-RPC 2.0 Streamable HTTP MCP Server（`/api/v1/mcp/server`）向外部客户端暴露只读知识检索、原文读取、Wiki 与 FAQ 工具，受作用域 Token 与用户实时权限交集严格管控。
 
-### 5. 多源同步、网页导入、企业渠道与双存储部署
+### 5. 多源同步、网页导入、企业渠道与数据备份
 - **五类外部数据源与授权网页导入**：统一管理飞书知识库、飞书云盘、Confluence Cloud、GitLab 与授权网页导入（URL 去重版本化、SSRF 逐跳拦截），配合持久任务队列、周期调度与 429/5xx 退避。
 - **企业身份治理、渠道协议与可观测性**：内置 OIDC/PKCE S256 SSO、部门动态 RBAC（转岗保留独立授权、离职即时吊销）、持久化限流、防篡改 SHA-256 审计链、企微 `WXBizMsgCrypt` / 飞书事件 2.0 网关、`/metrics` Prometheus 指标、`/health/{live,ready}` 探针及 Grafana 看板模板。
-- **双存储与容灾恢复**：默认零依赖 SQLite WAL + 本地相对指针对象存储，提供可选 PostgreSQL 16 + `pgvector` 适配层、AWS SigV4 S3/MinIO 对象存储与 SHA-256 校验跨目录热备/冷恢复脚本。
+- **存储与备份**。业务数据使用 SQLite WAL，原文默认存放在本地。备份工具支持校验并恢复 SQLite 和本地上传文件。使用 S3 兼容存储时，需单独备份对象。
 
 ---
 
@@ -257,10 +257,10 @@ WIKIVELA_LLM_MODEL=qwen2.5:14b
 | 进程峰值内存（Peak RSS） | `434.75 MB` | `582.95 MB`（最大值） |
 
 - **60 题冻结评测集四路消融**（`samples/eval_v081_frozen.json`，跨 7 类企业场景，零越权泄漏）：纯混合检索 `raw_rrf` 48/60（Hit@1 `0.8974`）→ 开启 FAQ `58/60`（Hit@1 `0.9487`，误拒 0，误直出 0）→ 组合链路（离线模拟 Reranker/改写）`59/60`（Hit@1 `0.9744` / Recall@5 `1.0` / MRR@5 `0.9872`）。
-- **轻量图谱 1–2 跳检索消融**：跨文档多跳 10 题 Hit@1 由 `0.90` 提升至 `1.00`（MRR@5 `0.95 → 1.00`），图谱检索均值耗时 `2.51 ms`，单文档检索零退化，越权泄漏 `0`。
+- **图谱辅助检索**。在 60 道冻结题中，图谱扩展触发了 19 次。RC1 复测的 10 道跨文档题中，开启和关闭图谱均有 9 道首位命中，尚未复现早期实验的提升。详见[图谱对照记录](docs/benchmarks/graph_ablation.md)。
 - **研究事件时点分阶段回放与修订提醒审计**：按研究事件严格隔离调优集（3/3）与测试集（8/8），时点穿越 `0`、越权泄漏 `0`、证据遗漏 `0`、排序偏差 `0`；验证 `Qwen3-Reranker` 模拟超时回退与恢复期固定查询回放核对通过；研报修订提醒逐份精确率 `1.0` / 召回率 `1.0`（误报 `0` / 漏报 `0`）。
 
-> 边界说明：以上并发数据基于合成文档与本机轻量 `ngram_cosine` 向量；Reranker/改写/研究事件评测使用本地确定性模拟协议校验链路与降级护栏，真实商用模型（如 `DeepSeek-V4-Flash` / `Qwen3-Reranker`）效果需在接入对应 API 后复测；PostgreSQL+pgvector+MinIO 容器栈已完成适配与配置验证，待目标环境启动 Docker 守护进程后执行实机联调。
+> 并发测试使用合成文档和本机 `ngram_cosine` 向量。重排、改写与研究事件评测使用本地模拟服务，真实模型效果仍待验证。PostgreSQL 与 pgvector 适配器尚未接入业务流程，MinIO 容器联调尚未完成。详见[部署说明](deploy/DEPLOYMENT.md)。
 
 ---
 

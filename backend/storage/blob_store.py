@@ -126,8 +126,8 @@ class S3CompatibleBlobStorage:
                         retries={"max_attempts": 2},
                     ),
                 )
-            except ImportError:
-                self._s3_client = None
+            except ImportError as exc:
+                raise RuntimeError("已配置 S3 凭据，请安装 boto3 以启用签名请求") from exc
 
     @property
     def uses_boto3_sigv4(self) -> bool:
@@ -228,7 +228,11 @@ class S3CompatibleBlobStorage:
 
 
 def build_blob_storage(settings: Settings) -> BlobStorage:
-    if settings.blob_backend == "s3" and settings.s3_endpoint_url and settings.s3_bucket:
+    if settings.blob_backend == "s3":
+        if not settings.s3_endpoint_url.strip() or not settings.s3_bucket.strip():
+            raise ValueError("选择 S3 存储时必须配置端点和桶名")
+        if bool(settings.s3_access_key) != bool(settings.s3_secret_key):
+            raise ValueError("S3 访问凭据必须成对配置")
         return S3CompatibleBlobStorage(
             endpoint_url=settings.s3_endpoint_url,
             bucket=settings.s3_bucket,
